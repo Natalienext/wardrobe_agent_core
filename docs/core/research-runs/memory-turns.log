@@ -1,0 +1,13 @@
+# Прогон wardrobe-memory, 2026-12-10. jar: mcp_hermes/wardrobe-memory/target/wardrobe-memory-1.0-SNAPSHOT.jar (собран 2026-10-17 17:59), пустая SQLite-база, localhost, recall по 1 факту
+open task-1: HTTP 201 {"turn_id":"t-001","status":"open","abandoned":[]}
+open task-1 again: HTTP 409 {"code":"MEM-STATE-008","error":"turn task-1 already exists"}
+open task-2 (task-1 still open): HTTP 201 {"turn_id":"t-002","status":"open","abandoned":["t-001"]}
+close task-1 (abandoned): HTTP 409 {"code":"MEM-STATE-007","error":"turn t-001 is abandoned"}
+close task-2: HTTP 202 {"turn_id":"t-002","status":"pending"}
+close task-2 again: HTTP 409 {"code":"MEM-STATE-007","error":"turn t-002 is pending"}
+close unknown: HTTP 404 {"code":"MEM-NF-002","error":"turn nope not found"}
+open task-3: HTTP 201 {"turn_id":"t-003","status":"open","abandoned":[]}
+seed fact: HTTP 201 {"id":"f-001","kind":"constraint","scope":"global","fact":"не носит юбки","quote":"я не ношу юбки","standing":"stated","status":"active","created_at":"2026-12-10T23:57:34.367313Z","supersedes":null,"source_session_id":"s1","forgotten_at":null,"forgotten_in":null}
+seed fact 2: HTTP 409 {"code":"MEM-STATE-004","error":"scope \"global\" already has active fact f-001"}
+recall: HTTP 200 {"context":"Память о пользователе (id | род | возраст | факт | «цитата»). constraint — запрет: передай его в исключения wardrobe_search.\nf-001 | constraint | сегодня | не носит юбки | «я не ношу юбки»","ids":["f-001"]}
+recall x50 ms: min=0.8 median=0.9 p95=1.1 max=1.4

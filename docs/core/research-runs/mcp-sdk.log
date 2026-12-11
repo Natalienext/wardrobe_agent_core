@@ -1,0 +1,9 @@
+# Проверка MCP Java SDK 2.0.0 (локальный Maven-кэш, зависимость spring-ai 2.0.1 у wardrobe-mcp), 2026-12-10
+## javap -v McpSyncClient.class | grep major (61 = Java 17)
+  major version: 61
+## java -version, на которой запускались прогоны mcp-errors.log
+openjdk version "26.0.1" 2026-04-21
+## unzip -l wardrobe-mcp.jar | grep modelcontextprotocol (собранный jar сервера)
+BOOT-INF/lib/mcp-2.0.0.jar
+BOOT-INF/lib/mcp-json-jackson3-2.0.0.jar
+BOOT-INF/lib/mcp-core-2.0.0.jar
