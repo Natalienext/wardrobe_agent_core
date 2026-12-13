@@ -100,7 +100,7 @@ Use case только координирует: журнал → `TaskState` →
 | 4 | `confirm_asked` без `confirm_answered` | `AskConfirmAgain` (AC-14) |
 | 5 | `question_asked` без `user_reply` | `AskQuestionAgain` (AC-14) |
 | 6 | `waiting_human` без `human_answer` | `WaitHuman` |
-| 7 | в последнем `model_response` есть вызов без результата | `HandleCall(call, confirmed)`, модель не зовём (AC-2); `confirmed = true`, если для `tool_call_id` уже есть `confirm_answered(yes)` (решение 29) |
+| 7 | в последнем `model_response` есть вызов без результата | `HandleCall(call, confirmed)`, модель не зовём (AC-2); `confirmed = true`, если для `tool_call_id` уже есть `confirm_answered(yes)` (решение 29); `confirm_answered(no\|edit)` без `call_skipped` → `SkipRecorded(answer)`: сразу `call_skipped`, без вопроса (решение 31) |
 | 8 | `ExitPolicy.onStep(this)` вернул причину | `Finish(reason)` |
 | 9 | иначе | `CallModel` |
 
@@ -459,7 +459,7 @@ Payload пишет `JournalCodec` (Jackson) из domain-record, без объе�
 | I-8 | память — после последней пары | конструктор `Window` | `memoryIsLastMessage`, `memoryNeverSplitsCallAndResult` |
 | I-9 | внешний текст — не в `system` | тип `SystemPrompt`; `ToolResultText`/`MemoryText` | `injectedToolTextStaysInToolMessage` |
 | I-10 | журнал только дописывается, fsync до следующего действия | триггеры; `synchronous=FULL` | `updateIsRejected`, `deleteIsRejected`, `entrySurvivesHalt` |
-| I-11 | добавление и отправка — только после «1»; записанное «да» не спрашивается снова | hook, `ConfirmationAnswer`, `nextAction` строка 7 | `refusalDoesNotCallTool`, `editDoesNotCallToolAndReachesModel`, `emptyConfirmationIsAskedAgain`, `recordedYesIsReusedAfterCrash`, `autoConfirmDoesNotResetModelCalls` |
+| I-11 | добавление и отправка — только после «1»; записанное «да» не спрашивается снова | hook, `ConfirmationAnswer`, `nextAction` строка 7 | `refusalDoesNotCallTool`, `editDoesNotCallToolAndReachesModel`, `emptyConfirmationIsAskedAgain`, `recordedYesIsReusedAfterCrash`, `recordedNoAndEditAreReusedAfterCrash`, `autoConfirmDoesNotResetModelCalls` |
 | I-12 | каждая причина выхода — из `ExitPolicy` и с действием | `ExitPolicy`; `ExitActions.of` без `default` | `everyReasonHasAction`, `exitPolicyProducesEveryReason` |
 | I-13 | задача с тем же id второй раз не начинается | `StartUseCase` шаг 2; `ux_task` | `duplicateTaskIdIsRejected`, `secondTaskReceivedIsRejected` |
 | I-14 | реестр без умолчаний | конструктор `ToolSpec` | `irreversibleWithoutCheckFieldIsRejected`, `missingClassIsRejected`, `checkOnReadIsRejected` |
