@@ -18,6 +18,9 @@ import org.example.core.domain.journal.JournalEntry.HumanAnswered;
 import org.example.core.domain.journal.JournalEntry.ModelResponse;
 import org.example.core.domain.journal.JournalEntry.QuestionAsked;
 import org.example.core.domain.journal.JournalEntry.RunDone;
+import org.example.core.domain.journal.JournalEntry.RunResumed;
+import org.example.core.domain.journal.JournalEntry.RunStopped;
+import org.example.core.domain.journal.JournalEntry.WaitingHuman;
 import org.example.core.domain.journal.JournalEntry.UserReply;
 
 /** Состояние задачи — свёртка её записей журнала. Порядок записей проверяется, иначе {@code CORE-JRN-003}. */
@@ -57,13 +60,52 @@ public final class TaskState {
         }
         Optional<ToolCall> pending = pendingCall();
         if (pending.isPresent()) {
-            return new NextAction.HandleCall(pending.get(), confirmedYes(pending.get().id()));
+            Optional<ConfirmationAnswer> recorded = recordedAnswer(pending.get().id());
+            if (recorded.isPresent() && !(recorded.get() instanceof ConfirmationAnswer.Yes)) {
+                return new NextAction.SkipRecorded(pending.get(), recorded.get());
+            }
+            return new NextAction.HandleCall(pending.get(), recorded.isPresent());
         }
         Optional<ExitReason> reason = policy.onStep(this);
         if (reason.isPresent()) {
             return new NextAction.Finish(reason.get());
         }
         return new NextAction.CallModel();
+    }
+
+    /**
+     * Подъём (решения 12, 22, 23, 26): новый запуск продолжает задачу без {@code run_done}, и её последняя запись —
+     * не неотвеченные {@code question_asked}/{@code confirm_asked} и не {@code run_stopped}.
+     */
+    public boolean isLift() {
+        if (runDone().isPresent() || entries.isEmpty()) {
+            return false;
+        }
+        JournalEntry last = entries.getLast();
+        return !(last instanceof QuestionAsked || last instanceof ConfirmAsked || last instanceof RunStopped);
+    }
+
+    /** Число {@code run_resumed}. */
+    public int resumeCount() {
+        return (int) entries.stream().filter(RunResumed.class::isInstance).count();
+    }
+
+    /** {@code waiting_human} без {@code human_answer} на тот же вызов после него. */
+    public Optional<WaitingHuman> waitingHuman() {
+        int last = lastIndexOf(WaitingHuman.class);
+        if (last < 0) {
+            return Optional.empty();
+        }
+        WaitingHuman waiting = (WaitingHuman) entries.get(last);
+        boolean answered = entries.subList(last + 1, entries.size()).stream()
+                .anyMatch(entry -> entry instanceof HumanAnswered answer && answer.callNo() == waiting.callNo());
+        return answered ? Optional.empty() : Optional.of(waiting);
+    }
+
+    /** Последняя запись — ответ человека через {@code core answer}: подъём после ответа, а не после падения. */
+    public boolean lastIsCliHumanAnswer() {
+        return !entries.isEmpty() && entries.getLast() instanceof HumanAnswered answer
+                && answer.via() == JournalEntry.Via.CLI;
     }
 
     public Optional<RunDone> runDone() {
@@ -136,12 +178,13 @@ public final class TaskState {
         return answered ? Optional.empty() : Optional.of(asked);
     }
 
-    /** После последнего ответа модели для вызова записано «да» (решение 29). */
-    private boolean confirmedYes(String toolCallId) {
+    /** Ответ на подтверждение вызова, записанный после последнего ответа модели (решения 29, 31). */
+    private Optional<ConfirmationAnswer> recordedAnswer(String toolCallId) {
         int last = lastIndexOf(ModelResponse.class);
         return entries.subList(last + 1, entries.size()).stream()
-                .anyMatch(entry -> entry instanceof ConfirmAnswered answer && answer.toolCallId().equals(toolCallId)
-                        && answer.answer() instanceof ConfirmationAnswer.Yes);
+                .filter(entry -> entry instanceof ConfirmAnswered answer && answer.toolCallId().equals(toolCallId))
+                .map(entry -> ((ConfirmAnswered) entry).answer())
+                .reduce((first, second) -> second);
     }
 
     /** Последний {@code question_asked}, после которого нет {@code user_reply} на тот же вызов. */

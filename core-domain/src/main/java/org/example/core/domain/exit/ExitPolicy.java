@@ -4,9 +4,28 @@ import java.util.Optional;
 
 import org.example.core.domain.ModelReply;
 import org.example.core.domain.TaskState;
+import org.example.core.domain.journal.JournalEntry;
 
 /** Все условия выхода (К-3): причину выхода создаёт только этот объект. */
 public final class ExitPolicy {
+
+    /** Команда запуска: {@code core run} или {@code core resume}. */
+    public enum Mode { RUN, RESUME }
+
+    /** Решение для незаконченной задачи на старте (раздел 6, шаг 4). */
+    public sealed interface StartDecision {
+
+        /** Ждёт человека без ответа: не поднимается. */
+        record Skip() implements StartDecision {
+        }
+
+        record Finish(ExitReason reason) implements StartDecision {
+        }
+
+        /** Продолжить; {@code lift} — писать {@code run_resumed} с {@code after}. */
+        record Resume(boolean lift, JournalEntry.ResumeAfter after) implements StartDecision {
+        }
+    }
 
     private final Limits limits;
 
@@ -16,6 +35,21 @@ public final class ExitPolicy {
 
     public Limits limits() {
         return limits;
+    }
+
+    /**
+     * На старте для задачи без {@code run_done}: ждёт человека без ответа → {@code Skip}; подъём при
+     * {@code resumeCount ≥ maxResumes} → {@code Finish(PARKED)} (AC-9); иначе {@code Resume(lift, after)}.
+     */
+    public StartDecision onStart(TaskState state, Mode mode) {
+        if (state.waitingHuman().isPresent()) {
+            return new StartDecision.Skip();
+        }
+        if (state.isLift() && state.resumeCount() >= limits.maxResumes()) {
+            return new StartDecision.Finish(ExitReason.PARKED);
+        }
+        return new StartDecision.Resume(state.isLift(), state.lastIsCliHumanAnswer()
+                ? JournalEntry.ResumeAfter.HUMAN_ANSWER : JournalEntry.ResumeAfter.CRASH);
     }
 
     /** Перед вызовом модели: итог текстом (AC-17), затем ошибки подряд, токены, вызовы модели (AC-8). */

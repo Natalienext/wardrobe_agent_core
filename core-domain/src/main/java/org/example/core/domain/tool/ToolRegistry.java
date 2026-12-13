@@ -1,5 +1,6 @@
 package org.example.core.domain.tool;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -41,6 +42,36 @@ public final class ToolRegistry {
     /** Запись для вызова от модели: пусто для имени вне реестра и для {@code visible=false} (П-3, AC-10). */
     public Optional<ToolSpec> lookupForModel(String name) {
         return Optional.ofNullable(specs.get(name)).filter(ToolSpec::visible);
+    }
+
+    /**
+     * Схемы для модели (раздел 4): инструменты сервера, у которых есть видимая запись реестра, без параметра
+     * {@code keyParam} (ключ подставляет ядро), плюс {@code ask_user}. Скрытые и незарегистрированные — не видны.
+     */
+    public List<ToolSchema> forModel(List<ToolSchema> listed) {
+        List<ToolSchema> schemas = new ArrayList<>();
+        for (ToolSchema schema : listed) {
+            ToolSpec spec = specs.get(schema.name());
+            if (spec == null || !spec.visible() || spec.cls() == ToolClass.DIALOG) {
+                continue;
+            }
+            schemas.add(spec.keyParam() == null ? schema : withoutParam(schema, spec.keyParam()));
+        }
+        schemas.add(askUserSchema());
+        return List.copyOf(schemas);
+    }
+
+    private static ToolSchema withoutParam(ToolSchema schema, String param) {
+        Map<String, Object> parameters = new LinkedHashMap<>(schema.parameters());
+        if (parameters.get("properties") instanceof Map<?, ?> properties) {
+            Map<Object, Object> rest = new LinkedHashMap<>(properties);
+            rest.remove(param);
+            parameters.put("properties", rest);
+        }
+        if (parameters.get("required") instanceof List<?> required) {
+            parameters.put("required", required.stream().filter(name -> !param.equals(name)).toList());
+        }
+        return new ToolSchema(schema.name(), schema.description(), parameters);
     }
 
     /** Схема {@code ask_user}: {@code question} 1..1000, {@code options} — до 5 строк. */

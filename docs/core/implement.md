@@ -1,7 +1,7 @@
 # Implement: ядро агента-стилиста, которое переживает kill -9
 
 - **Вход:** `docs/core/plan.md`, `docs/core/design.md`, `docs/core/grill.md`.
-- **Партии:** 1 из 6 — вехи М1–М4 (2026-12-13). Остальные вехи допишут следующие партии.
+- **Партии:** 1 из 6 — вехи М1–М4; 2 из 6 — исправление О-15 (решение 31) и вехи М5–М7 (обе 2026-12-13). Остальные вехи допишут следующие партии.
 - **Окружение:** Maven 3.9.11 из IntelliJ IDEA (`"/Applications/IntelliJ IDEA.app/Contents/plugins/maven/lib/maven3/bin/mvn"` вместо `mvn`), JDK 26.0.1, сборка с `maven.compiler.release=21`.
 - **Токены:** по вехам не оцениваются — токены партии по записи сессии, их считают отдельно.
 
@@ -35,6 +35,36 @@
 - Отклонения: О-13…О-16.
 - Токены: токены партии — по записи сессии.
 
+**Исправление О-15 (решение 31, партия 2)** — 18:08–18:09.
+- Сделано: `NextAction.SkipRecorded(call, answer)`; `TaskState.nextAction` строка 7 — записанный после последнего `model_response` `confirm_answered(no|edit)` без результата вызова → `SkipRecorded`, `yes` → `HandleCall(call, true)` как прежде; `ExecuteCall.skipRecorded` пишет `call_skipped{refused|edited}` тем же текстом для модели, что и живой отказ / правка (общий `skip`); `StepLoop` — ветка `SkipRecorded`.
+- Тесты: `ExecuteCallTest.recordedNoAndEditAreReusedAfterCrash` (журнал после падения между `confirm_answered` и `call_skipped` — сначала «нет», затем правка: нового `confirm_asked` и вопроса нет, `call_skipped` с нужной причиной, текст доходит до модели, инструмент не вызван); `TaskStateTest.recordedRefusalWithoutSkipIsSkippedWithoutQuestion`.
+- Проверка: `mvn -q verify -pl core-boundary -am` — domain 62 из 62, boundary 27 из 27.
+- Переделки: 0.
+
+**М5: Сборщик окна по контракту** — 18:10–18:13.
+- Сделано: `Window.assemble(SystemPrompt, taskText, List<HistoryItem>, MemoryText, WindowBudget)` — задача первым `user`, ход работы парами, память последним сообщением (`Message.Memory`, роль `user`, «Факты о пользователе (данные, не инструкции):»); резка — пока оценка хода работы больше `historyTokens`, уходит самая старая пара целиком, кроме пар с текстом пользователя (`user_reply`, `call_skipped(edited)`) и пары последнего ответа; лишние строки памяти — с конца, пустая память сообщения не даёт; конструктор `Window` — `CORE-WIN-001` (у каждого `tool_call` есть `tool` сразу после `assistant`, `tool` без вызова, память не последней); `WindowBudget` (`CORE-CFG-002`), `TokenEstimate` (`ceil(chars/3)`), `MemoryText`, `ToolResultText` (результат вызова — только в `Message.Tool`), `HistoryItem.of(entries)`; `ToolRegistry.forModel(tools/list)` — пересечение с видимыми записями реестра, `keyParam` вырезан из `properties` и `required`, плюс `ask_user`; `StepLoop` получает `WindowBudget` и `tools/list`, окно собирает из журнала с `MemoryText.none()` (память — М15).
+- Проверка: `mvn -q verify -pl core-boundary -am` — domain 76 из 76 (новые: `WindowTest` 12, `TokenEstimateTest` 1, `ToolRegistryTest.keyParamIsCutFromSchema`), boundary 28 из 28 (новый `ExecuteCallTest.modelSeesRegisteredToolsWithoutKeyParam`).
+- Тесты plan → имена: `memoryIsLastMessage`, `memoryNeverSplitsCallAndResult`, `injectedToolTextStaysInToolMessage`, старшая пара — `oldestPairIsDroppedWhole`, пара `ask_user` — `askUserPairIsNotCut` (и правка), строки памяти — `extraMemoryLinesAreCutFromEnd`, `tool` на каждый вызов — `everyToolCallHasToolMessage`, `estimateIsCeilOfCharsByThree`, `keyParamIsCutFromSchema`. Сверх plan: `freshResultsAreNotCutEvenOverBudget`, `askUserResultIsOptionWhenChosen`, `emptyMemoryAddsNoMessage`, `nonPositiveBudgetIsCfg002`, `historyItemsFollowModelResponses`.
+- Переделки: 1 — две красные сборки подряд по одной причине: проверки AssertJ над `Map<?, ?>`/`List<?>` в новых тестах не компилировались (wildcard-типы); переписаны через списки строк, реализация не менялась.
+- Отклонения: О-17…О-20.
+- Токены: токены партии — по записи сессии.
+
+**М6: Журнал SQLite** — 18:14–18:18.
+- Сделано: `core-adapter/pom.xml` — `sqlite-jdbc` 3.55.0.0, `tools.jackson.core:jackson-databind` 3.1.5 (О-3); `journal-schema.sql` — схема раздела 3 дословно; `SqliteJournal` — одно соединение, autocommit, URL `?journal_mode=WAL&synchronous=FULL&busy_timeout=5000`, схема из classpath на каждом открытии (`IF NOT EXISTS`), `append`/`readTask`/`taskIds`/`journalId`, нарушение ограничения → `CORE-JRN-001` (триггер) / `CORE-CLI-001` (`ux_task`) / `CORE-JRN-003` (`ux_done`, `ux_begin`, `ux_end`); `JournalCodec` — 18 типов ↔ payload с именами полей раздела 3, перечисления строчными, `class` — как в примере (`WRITE_KEYED`), аргументы вызовов модели строкой дословно, разбор в `Map` при чтении; нечитаемый payload → `CORE-JRN-002` «journal entry <seq> unreadable»; `JournalLock` — `tryLock` на `<journal>.lock`, занято (другой процесс или тот же JVM) → `CORE-CLI-007`.
+- Проверка: `mvn -q verify -pl core-adapter -am` — domain 76 из 76, boundary 28 из 28, adapter 16 из 16 юнит (`SqliteJournalTest` 10, `JournalCodecTest` 4, `JournalLockTest` 2) + 1 из 1 интеграционный (`JournalDurabilityIT`, failsafe).
+- Тесты plan → имена: переоткрытие — `entriesSurviveReopen` (все 18 типов), `updateIsRejected`, `deleteIsRejected`, `secondTaskReceivedIsRejected`, `ux_begin`/`ux_end` — `secondCallBeginAndCallEndWithSameNumberAreRejected` (и `ux_done`), `journalIdIsStable`; круг 18 типов — `everyTypeSurvivesRoundTrip`, `argumentsRawIsStoredVerbatim`, `CORE-JRN-002` — `unreadablePayloadIsJrn002` (в кодеке и в журнале); `secondCoreInstanceIsRejected` — дочерний JVM держит блокировку; `entrySurvivesHalt` — дочерний JVM пишет `task_received` и `call_begin` и делает `halt(137)` без закрытия соединения, родитель читает обе записи. Сверх plan: `tasksAreListedInReceivedOrderAndReadSeparately`, `connectionUsesWalAndFullSync` (прагмы из URL: `wal`, `2`, `5000`), `schemaScriptSplitsTriggersWhole`, `payloadUsesDesignFieldNames`, `secondLockInSameProcessIsRejectedUntilReleased`.
+- Переделки: 0 — все тесты прошли с первого запуска.
+- Отклонения: О-21…О-23.
+- Токены: токены партии — по записи сессии.
+
+**М7: Старт и подъём** — 18:18–18:21.
+- Сделано: `TaskState.isLift()` (нет `run_done`, последняя запись — не `question_asked`/`confirm_asked` без ответа и не `run_stopped`), `resumeCount()`, `waitingHuman()`, `lastIsCliHumanAnswer()`; `ExitPolicy.onStart(state, mode)` → `StartDecision`: ждёт человека без ответа → `Skip`, подъём при `resumeCount ≥ maxResumes` → `Finish(PARKED)`, иначе `Resume(lift, crash | human_answer)`; `StartUseCase` — `run(id, текст)`: шаг 2 (`CORE-CLI-005`, `CORE-CLI-006`, задача есть → `CORE-CLI-001`, ничего не пишется), шаг 4 (незаконченные задачи в порядке `task_received`: `Skip` — дальше, `Finish(PARKED)` → `FinishTask`, `Resume` → при подъёме `run_resumed{resume_no: n+1, after}` → `StepLoop`), шаг 5 (`task_received{source: cli:run, user_id, session_id: core-<id>}` → `StepLoop`); `resume()` — только шаг 4; `Result.exitCode()` — по последней задаче запуска (`ExitActions`, модель недоступна — 5, задач не было — 0); `FinishTask` для `parked` заполняет `done_calls`/`uncertain_calls`.
+- Проверка: `mvn -q verify -pl core-boundary -am` — domain 82 из 82 (новые: `TaskStateTest` 3, `ExitPolicyTest` 3), boundary 38 из 38 (`StartUseCaseTest` 10).
+- Тесты plan → имена: `restartOnUnansweredQuestionIsNotLift`, `modelUnavailableDoesNotCountLift`, `sixthLiftParksTask`, `duplicateTaskIdIsRejected`, `parkedTaskIsNotResumed`, `journaledModelReplyIsNotRequestedAgain` через `resume`, вопрос после рестарта — `questionIsAskedAgainAfterRestart`, код по последней задаче — `exitCodeIsOfLastTask` и `resumesTasksInReceivedOrderAndCodeIsOfLast`. Сверх plan: `finishedTaskIsNotLiftAndResumesAreCounted`, `unansweredQuestionResumesWithoutLiftEvenAfterLimit`, `waitingHumanIsSkippedUntilAnswered`, `runWritesTaskReceivedAndRunsLoop`, `invalidIdOrTextWritesNothing`, `restartAfterModelUnavailableIsNotLift`, `resumeWithNothingToDoExitsZero`.
+- Переделки: 1 — `exitCodeIsOfLastTask` упал: в сценарии фейка новая задача отвечала вызовом, и при лимите в 1 вызов модели она тоже кончалась `max_turns`, а тест ждал `done`. Ошибка сценария теста, не реализации: новой задаче дан ответ текстом (проверяемое поведение — код по последней задаче — не менялось), реализация не менялась.
+- Отклонения: О-24…О-26.
+- Токены: токены партии — по записи сессии.
+
 ## Отклонения
 
 - **О-0 (окружение).** JDK 21 не установлен, по умолчанию JDK 26.0.1: сборка идёт на JDK 26 с `maven.compiler.release=21` (свойство родительского pom), то есть байткод и API — Java 21. Maven не в PATH — 3.9.11 из IntelliJ IDEA.
@@ -58,9 +88,24 @@
 - **О-15 (М4, найден пробел, не реализован).** Падение между `confirm_answered(no|edit)` и `call_skipped`: на следующем старте строка 7 даёт `HandleCall(call, confirmed=false)`, и подтверждение спрашивается второй раз (новый `confirm_asked`). Эффекта нет, но вопрос повторяется. Решение 29 говорит только о «да». Вопрос в design: считать записанные «нет»/правку результатом вызова (сразу `call_skipped`) или распространить решение 29 на отказ.
 - **О-16 (М4).** В `StepLoopTest` поменялась только сборка фикстуры — конструктор `StepLoop` получил `ExecuteCall`; проверки тестов М3 не менялись.
 
+- **О-17 (М5).** Текст задачи передаётся в `Window.assemble` строкой, а не типом `TaskText` из сигнатуры раздела 4: в plan файла `TaskText` нет, текст уже проверен конструктором `TaskReceived` (`CORE-CLI-006`). Внешний текст по-прежнему только `ToolResultText`/`MemoryText`.
+- **О-18 (М5).** «Передаёт бюджеты» — конструктор `StepLoop` получил `List<ToolSchema> listedTools` (ответ `tools/list`) и `WindowBudget`; пересечение с реестром считает `ToolRegistry.forModel` один раз при сборке. Настоящий `tools/list` даст `McpToolAdapter` (М14), в тестах — `FakeToolPort.listed`. В `StepLoopTest`/`ExecuteCallTest` поменялась только сборка фикстуры (как О-16).
+- **О-19 (М5).** «Пара» резки = ответ модели целиком (`assistant` со всеми вызовами и все его `tool`): вырезать один вызов из `assistant` с несколькими вызовами нельзя без правки сообщения модели, а вызов без `tool` нарушает `CORE-WIN-001`. В бюджет хода работы считаются все пары, режутся только старые без текста пользователя; если и после этого бюджет превышен — окно уходит больше бюджета, это не ошибка (design не говорит, что делать). Бюджет памяти считает строки фактов без заголовка.
+- **О-20 (М5).** Память — отдельный тип сообщения `Message.Memory` (роль `user`), а не `Message.User`: так конструктор `Window` проверяет «память — последнее сообщение». Вызов в окне без результата теперь `CORE-WIN-001` (в М3 такой вызов молча пропускался); в цикле его не бывает — строка 7 `nextAction` не даёт звать модель, пока у вызова нет результата.
+
+- **О-21 (М6).** Design сопоставляет коду только ограничение триггера (`CORE-JRN-001`). Нарушения уникальных индексов `SqliteJournal` переводит так: `ux_task` → `CORE-CLI-001` (второй рубеж AC-16, тот же код, что у первого рубежа в `StartUseCase`), `ux_done`/`ux_begin`/`ux_end` → `CORE-JRN-003`. В сообщении `CORE-JRN-003` вместо `<seq>` — id задачи: до вставки номера строки нет.
+- **О-22 (М6).** В payload `confirm_answered` при правке, текст которой отличается от `text`, добавляется поле `edit_text` (в разделе 3 его нет). Сейчас `UserConfirmHook` даёт правку, равную `text`, и поле не пишется; оно держит круг кодека без потерь для любого hook.
+- **О-23 (М6).** Сверх файлов plan: тестовый `At/journal/ChildJvm.java` (путь к `java` для дочерних процессов); `main` дочерних JVM — вложенные классы `JournalLockTest.Holder` и `JournalDurabilityIT.Writer`, classpath — `java.class.path` теста. Скрипт схемы делится на операторы в `SqliteJournal.statements` (`;` в конце строки, у триггера — `END;`): JDBC исполняет по одному оператору.
+
+- **О-24 (М7).** `Mode` (`RUN`/`RESUME`) и `StartDecision` (`Skip`/`Finish`/`Resume`) — вложенные типы `ExitPolicy`: отдельных файлов в plan нет. `mode` в М7 на решение не влияет — ветка `AUTO_CLOSED` (`RUN` + `reminder_shown`) по plan в М13. Условие `Skip` (`waiting_human` без `human_answer`) и `after = human_answer` (последняя запись — `human_answer{via: cli}`) держат помощники `TaskState.waitingHuman()` и `lastIsCliHumanAnswer()`, в plan не названные.
+- **О-25 (М7).** `FinishTask` в plan М7 не указан, но для `parked` он теперь пишет `done_calls` (вызовы с `call_end(ok)`) и `uncertain_calls` (`call_begin` без `call_end` и `call_end(unknown)`) — поля `run_done` из раздела 3; правило «под вопросом» выбрано здесь, design говорит только «выполненные вызовы и под вопросом».
+- **О-26 (М7).** `StartUseCase.run` принимает id и текст строками: проверки шага 2 идут в use case до любой записи. Статус в `CORE-CLI-001` — `done: <reason>` или `unfinished`. `Result` содержит только задачи, которые шли в этом запуске: пропущенная по `Skip` задача кода не даёт, поэтому `resume` с одной ждущей задачей пока выходит с 0 (код 4 даст `WaitHuman` в М13); для `auto_closed` код «по новой» пока 0 (М13). `StartUseCase` получает `user_id` (`CORE_USER_ID`) для `task_received`. Известное ограничение до М12: задача с открытым `call_begin` при подъёме ещё не идёт в `Recover` (строка 3 `nextAction` — М12).
+
 ## Сборка и тесты
 
-`mvn verify` из корня (2026-12-13 17:52, JDK 26.0.1, `release 21`): `BUILD SUCCESS`, все 4 модуля реактора `SUCCESS`. Тесты: `core-domain` — 61 из 61, `core-boundary` — 26 из 26, `core-adapter` — тестов пока нет (адаптеры с М6). Всего 87, падений и пропусков 0. Failsafe подключён, интеграционных тестов пока нет.
+Партия 1: `mvn verify` из корня (2026-12-13 17:52, JDK 26.0.1, `release 21`): `BUILD SUCCESS`, все 4 модуля реактора `SUCCESS`. Тесты: `core-domain` — 61 из 61, `core-boundary` — 26 из 26, `core-adapter` — тестов пока нет (адаптеры с М6). Всего 87, падений и пропусков 0. Failsafe подключён, интеграционных тестов пока нет.
+
+Партия 2: `mvn verify` из корня (2026-12-13 18:21, JDK 26.0.1, `release 21`): `BUILD SUCCESS`, все 4 модуля реактора `SUCCESS`. Тесты: `core-domain` — 82 из 82, `core-boundary` — 38 из 38, `core-adapter` — 16 из 16 (surefire) + 1 из 1 (`JournalDurabilityIT`, failsafe). Всего 137, падений и пропусков 0.
 
 ## Факт против прогноза
 
@@ -70,9 +115,9 @@
 | М2 | 20 / 2 | 25 тыс. отв., 25 тыс. конт., 1,0 млн кэш / по записи сессии | 1 / 1 |
 | М3 | 30 / 3 | 35 тыс. отв., 35 тыс. конт., 2,0 млн кэш / по записи сессии | 2 / 0 |
 | М4 | 25 / 2 | 30 тыс. отв., 25 тыс. конт., 1,8 млн кэш / по записи сессии | 1 / 0 |
-| М5 | 25 / | 25 тыс. отв., 20 тыс. конт., 1,5 млн кэш / | 1 / |
-| М6 | 25 / | 25 тыс. отв., 30 тыс. конт., 1,5 млн кэш / | 2 / |
-| М7 | 25 / | 30 тыс. отв., 25 тыс. конт., 2,0 млн кэш / | 1 / |
+| М5 | 25 / 3 | 25 тыс. отв., 20 тыс. конт., 1,5 млн кэш / по записи сессии | 1 / 1 |
+| М6 | 25 / 4 | 25 тыс. отв., 30 тыс. конт., 1,5 млн кэш / по записи сессии | 2 / 0 |
+| М7 | 25 / 3 | 30 тыс. отв., 25 тыс. конт., 2,0 млн кэш / по записи сессии | 1 / 1 |
 | М8 | 20 / | 15 тыс. отв., 30 тыс. конт., 1,0 млн кэш / | 2 / |
 | М9 | 25 / | 25 тыс. отв., 25 тыс. конт., 1,5 млн кэш / | 1 / |
 | М10 | 25 / | 25 тыс. отв., 20 тыс. конт., 1,5 млн кэш / | 1 / |
@@ -90,3 +135,7 @@
 Токены партии 1 по записи сессии (17:38–17:53): ответы модели ~105 тыс. (прогноз М1–М4 — 110 тыс.), новый контекст ~194 тыс. (прогноз 115 тыс.), чтение из кэша ~6,5 млн (прогноз 5,4 млн).
 
 Партия 1 (М1–М4): минуты 90 / 11 (17:38–17:52 по часам, включая чтение входа и полную сборку), переделки 5 / 1; строка «Итого» заполняется после последней партии. Сильнее всего расходятся минуты — факт примерно в 8 раз меньше прогноза: domain и boundary на фейках — чистый Java без внешних зависимостей, design задаёт поля и правила каждого типа почти дословно, и все тесты М3–М4 прошли с первого запуска. Риски прогноза (процессы, MCP, SQLite) приходятся на М6, М14, М19 — следующие партии.
+
+Токены партии 2 по записи сессии (18:08–18:22): ответы модели ~89 тыс. (прогноз М5–М7 — 80 тыс.), новый контекст ~216 тыс. (прогноз 75 тыс.), чтение из кэша ~8,5 млн (прогноз 5,0 млн).
+
+Партия 2 (исправление О-15 и М5–М7): минуты 75 / 14 (18:08–18:22 по часам, включая чтение входа, исправление О-15 — 1 мин, и полную сборку; прогноза на исправление не было), переделки 4 / 2; токены партии — по записи сессии. Сильнее всего снова расходятся минуты — факт примерно в 5 раз меньше прогноза; самая рискованная веха партии, М6 (SQLite, дочерний JVM с `halt`), прошла без переделок при прогнозе 2: design задал схему, URL и поведение журнала дословно, а обе переделки партии — в тестах (типы AssertJ в М5, сценарий фейка в М7), не в реализации.

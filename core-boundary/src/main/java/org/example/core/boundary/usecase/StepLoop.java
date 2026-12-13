@@ -26,8 +26,12 @@ import org.example.core.domain.journal.JournalEntry.SkipReason;
 import org.example.core.domain.tool.ToolClass;
 import org.example.core.domain.tool.ToolRegistry;
 import org.example.core.domain.tool.ToolSpec;
+import org.example.core.domain.tool.ToolSchema;
+import org.example.core.domain.window.HistoryItem;
+import org.example.core.domain.window.MemoryText;
 import org.example.core.domain.window.SystemPrompt;
 import org.example.core.domain.window.Window;
+import org.example.core.domain.window.WindowBudget;
 
 /** Цикл задачи: журнал → {@code TaskState.nextAction()} → исполнить → записать, пока задача не кончится. */
 public class StepLoop {
@@ -49,21 +53,26 @@ public class StepLoop {
     private final ModelPort model;
     private final UserPort user;
     private final ToolRegistry registry;
+    private final List<ToolSchema> modelTools;
     private final ExitPolicy policy;
+    private final WindowBudget budget;
     private final FinishTask finishTask;
     private final ExecuteCall executeCall;
     private final CoreObserver observer;
     private final SystemPrompt prompt;
     private final Clock clock;
 
-    public StepLoop(JournalPort journal, ModelPort model, UserPort user, ToolRegistry registry, ExitPolicy policy,
-            FinishTask finishTask, ExecuteCall executeCall, CoreObserver observer, SystemPrompt prompt,
-            Clock clock) {
+    /** {@code listedTools} — ответ {@code tools/list} сервера; модель видит его пересечение с реестром. */
+    public StepLoop(JournalPort journal, ModelPort model, UserPort user, ToolRegistry registry,
+            List<ToolSchema> listedTools, ExitPolicy policy, WindowBudget budget, FinishTask finishTask,
+            ExecuteCall executeCall, CoreObserver observer, SystemPrompt prompt, Clock clock) {
         this.journal = journal;
         this.model = model;
         this.user = user;
         this.registry = registry;
+        this.modelTools = registry.forModel(listedTools);
         this.policy = policy;
+        this.budget = budget;
         this.finishTask = finishTask;
         this.executeCall = executeCall;
         this.observer = observer;
@@ -91,6 +100,7 @@ public class StepLoop {
                 case NextAction.AskConfirmAgain again -> executeCall.askAgain(again.confirm());
                 case NextAction.AskQuestionAgain again -> askUntilAnswered(again.question());
                 case NextAction.HandleCall handle -> handleCall(taskId, state, handle.call(), handle.confirmed());
+                case NextAction.SkipRecorded skip -> executeCall.skipRecorded(taskId, skip.call(), skip.answer());
             }
         }
     }
@@ -99,8 +109,9 @@ public class StepLoop {
         int step = (int) state.entries().stream().filter(JournalEntry.ModelResponse.class::isInstance).count() + 1;
         ModelReply reply;
         try {
-            reply = model.complete(new ModelRequest(Window.assemble(prompt, state),
-                    List.of(ToolRegistry.askUserSchema())));
+            Window window = Window.assemble(prompt, taskText(state), HistoryItem.of(state.entries()),
+                    MemoryText.none(), budget);
+            reply = model.complete(new ModelRequest(window, modelTools));
         } catch (CoreException e) {
             if (!"CORE-MDL-001".equals(e.code()) && !"CORE-MDL-002".equals(e.code())) {
                 throw e;
@@ -113,6 +124,11 @@ public class StepLoop {
         journal.append(new JournalEntry.ModelResponse(taskId, clock.instant(), step, reply));
         Observers.notify(observer, new CoreEvent.ModelCalled(taskId, step, reply.usage(), reply.finishReason()));
         return Optional.empty();
+    }
+
+    private static String taskText(TaskState state) {
+        return state.entries().stream().filter(JournalEntry.TaskReceived.class::isInstance)
+                .map(JournalEntry.TaskReceived.class::cast).findFirst().orElseThrow().text();
     }
 
     private void handleCall(TaskId taskId, TaskState state, ToolCall call, boolean confirmed) {

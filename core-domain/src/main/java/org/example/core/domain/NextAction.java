@@ -1,5 +1,6 @@
 package org.example.core.domain;
 
+import org.example.core.domain.answer.ConfirmationAnswer;
 import org.example.core.domain.exit.ExitReason;
 import org.example.core.domain.journal.JournalEntry;
 
@@ -23,6 +24,13 @@ public sealed interface NextAction {
      * вызова уже записан {@code confirm_answered(yes)} (решение 29).
      */
     record HandleCall(ToolCall call, boolean confirmed) implements NextAction {
+    }
+
+    /**
+     * Для вызова последнего ответа записан {@code confirm_answered(no|edit)}, а {@code call_skipped} нет (падение
+     * между ними): сразу {@code call_skipped} по записанному ответу, без нового вопроса (решение 31).
+     */
+    record SkipRecorded(ToolCall call, ConfirmationAnswer answer) implements NextAction {
     }
 
     /** {@code ExitPolicy.onStep} вернул причину выхода. */

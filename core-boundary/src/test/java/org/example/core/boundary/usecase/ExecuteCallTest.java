@@ -34,9 +34,11 @@ import org.example.core.domain.journal.JournalEntry.CallStatus;
 import org.example.core.domain.journal.JournalEntry.SkipReason;
 import org.example.core.domain.tool.ToolClass;
 import org.example.core.domain.tool.ToolRegistry;
+import org.example.core.domain.tool.ToolSchema;
 import org.example.core.domain.tool.ToolSpec;
 import org.example.core.domain.window.SystemPrompt;
 import org.example.core.domain.window.Window;
+import org.example.core.domain.window.WindowBudget;
 import org.junit.jupiter.api.Test;
 
 class ExecuteCallTest {
@@ -59,8 +61,8 @@ class ExecuteCallTest {
     private StepLoop loop(ScriptedUser user, BeforeCallHook hook, Limits limits) {
         FinishTask finish = new FinishTask(journal, user, observer, CLOCK);
         ExecuteCall execute = new ExecuteCall(journal, tools, hook, observer, Duration.ofSeconds(20), CLOCK);
-        return new StepLoop(journal, model, user, REGISTRY, new ExitPolicy(limits), finish, execute, observer,
-                SystemPrompt.load(), CLOCK);
+        return new StepLoop(journal, model, user, REGISTRY, tools.listTools(), new ExitPolicy(limits),
+                new WindowBudget(100_000, 10_000), finish, execute, observer, SystemPrompt.load(), CLOCK);
     }
 
     private StepLoop loop(ScriptedUser user) {
@@ -117,6 +119,23 @@ class ExecuteCallTest {
         assertThat(journal.of(JournalEntry.ConfirmAsked.class)).isEmpty();
         assertThat(journal.of(JournalEntry.CallBegin.class).getFirst().idempotencyKey()).isNull();
         assertThat(observer.events).contains(new CoreEvent.ToolCalled(TASK, 1, "wardrobe_search", CallStatus.OK));
+    }
+
+    @Test
+    void modelSeesRegisteredToolsWithoutKeyParam() {
+        received();
+        tools.listed.add(new ToolSchema("wardrobe_add_item", "Добавить вещь", Map.of("type", "object",
+                "properties", Map.of("idempotency_key", Map.of("type", "string"),
+                        "description", Map.of("type", "string")),
+                "required", List.of("idempotency_key", "description"))));
+        tools.listed.add(new ToolSchema("wardrobe_delete", "Удалить", Map.of()));
+        model.thenText("итог");
+
+        loop(new ScriptedUser()).run(TASK);
+
+        List<ToolSchema> seen = model.requests.getFirst().tools();
+        assertThat(seen).extracting(ToolSchema::name).containsExactly("wardrobe_add_item", "ask_user");
+        assertThat(((Map<?, ?>) seen.getFirst().parameters().get("properties")).keySet().stream().map(Object::toString).toList()).containsOnly("description");
     }
 
     @Test
@@ -194,6 +213,44 @@ class ExecuteCallTest {
         assertThat(journal.of(JournalEntry.ConfirmAsked.class)).hasSize(1);
         assertThat(tools.effects).isEqualTo(1);
         assertThat(journal.of(JournalEntry.CallEnd.class)).hasSize(1);
+    }
+
+    @Test
+    void recordedNoAndEditAreReusedAfterCrash() {
+        crashedAfterAnswer("2", new ConfirmationAnswer.No());
+        model.thenText("Не добавляю");
+        ScriptedUser user = new ScriptedUser();
+
+        loop(user).run(TASK);
+
+        assertThat(user.asked).isEmpty();
+        assertThat(journal.of(JournalEntry.ConfirmAsked.class)).hasSize(1);
+        assertThat(journal.of(JournalEntry.CallSkipped.class)).singleElement()
+                .satisfies(skipped -> assertThat(skipped.reason()).isEqualTo(SkipReason.REFUSED));
+        assertThat(toolMessages(0)).containsExactly("{\"status\":\"not_executed\",\"reason\":\"user_refused\"}");
+
+        journal.entries.clear();
+        crashedAfterAnswer("цвет песочный", new ConfirmationAnswer.Edit("цвет песочный"));
+        model.thenText("Исправила");
+
+        loop(user).run(TASK);
+
+        assertThat(user.asked).isEmpty();
+        assertThat(journal.of(JournalEntry.ConfirmAsked.class)).hasSize(1);
+        assertThat(journal.of(JournalEntry.CallSkipped.class)).singleElement()
+                .satisfies(skipped -> assertThat(skipped.reason()).isEqualTo(SkipReason.EDITED));
+        assertThat(toolMessages(1)).containsExactly(
+                "{\"status\":\"not_executed\",\"reason\":\"user_edit\",\"user_text\":\"цвет песочный\"}");
+        assertThat(tools.invocations).isEmpty();
+        assertThat(journal.of(JournalEntry.RunDone.class)).hasSize(1);
+    }
+
+    /** Журнал после падения между {@code confirm_answered} и {@code call_skipped}. */
+    private void crashedAfterAnswer(String text, ConfirmationAnswer answer) {
+        received();
+        journaledAddItemReply();
+        journal.append(new JournalEntry.ConfirmAsked(TASK, NOW, "c1", "wardrobe_add_item", "Выполнить …"));
+        journal.append(new JournalEntry.ConfirmAnswered(TASK, NOW, "c1", text, answer, false));
     }
 
     @Test

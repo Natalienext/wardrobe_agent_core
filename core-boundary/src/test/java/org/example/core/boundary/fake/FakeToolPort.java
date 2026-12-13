@@ -22,6 +22,7 @@ public class FakeToolPort implements ToolPort {
     }
 
     public final List<Invocation> invocations = new ArrayList<>();
+    public final List<ToolSchema> listed = new ArrayList<>();
     public int effects;
     public Runnable beforeEffect = () -> {
     };
@@ -35,7 +36,7 @@ public class FakeToolPort implements ToolPort {
 
     @Override
     public List<ToolSchema> listTools() {
-        return List.of();
+        return List.copyOf(listed);
     }
 
     @Override

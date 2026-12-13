@@ -1,7 +1,10 @@
 package org.example.core.boundary.usecase;
 
 import java.time.Clock;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
 
 import org.example.core.boundary.ext.CoreEvent;
 import org.example.core.boundary.ext.CoreObserver;
@@ -32,9 +35,36 @@ public class FinishTask {
     public void finish(TaskState state, ExitReason reason) {
         TaskId taskId = state.entries().getFirst().taskId();
         String finalText = reason == ExitReason.DONE ? state.lastReply().map(ModelReply::text).orElse("") : "";
-        journal.append(new JournalEntry.RunDone(taskId, clock.instant(), reason, finalText, List.of(), List.of()));
+        List<Integer> done = reason == ExitReason.PARKED ? doneCalls(state) : List.of();
+        List<Integer> uncertain = reason == ExitReason.PARKED ? uncertainCalls(state) : List.of();
+        journal.append(new JournalEntry.RunDone(taskId, clock.instant(), reason, finalText, done, uncertain));
         user.show(message(state, reason, finalText));
         Observers.notify(observer, new CoreEvent.TaskFinished(taskId, reason));
+    }
+
+    /** Для {@code parked}: вызовы с {@code call_end(ok)}. */
+    private static List<Integer> doneCalls(TaskState state) {
+        return state.entries().stream().filter(JournalEntry.CallEnd.class::isInstance)
+                .map(JournalEntry.CallEnd.class::cast).filter(end -> end.status() == JournalEntry.CallStatus.OK)
+                .map(JournalEntry.CallEnd::callNo).sorted().toList();
+    }
+
+    /** Для {@code parked}: под вопросом — {@code call_begin} без {@code call_end} и {@code call_end(unknown)}. */
+    private static List<Integer> uncertainCalls(TaskState state) {
+        Set<Integer> ended = new HashSet<>();
+        Set<Integer> uncertain = new TreeSet<>();
+        for (JournalEntry entry : state.entries()) {
+            if (entry instanceof JournalEntry.CallEnd end) {
+                ended.add(end.callNo());
+                if (end.status() == JournalEntry.CallStatus.UNKNOWN) {
+                    uncertain.add(end.callNo());
+                }
+            }
+        }
+        state.entries().stream().filter(JournalEntry.CallBegin.class::isInstance)
+                .map(JournalEntry.CallBegin.class::cast).filter(begin -> !ended.contains(begin.callNo()))
+                .forEach(begin -> uncertain.add(begin.callNo()));
+        return List.copyOf(uncertain);
     }
 
     private static String message(TaskState state, ExitReason reason, String finalText) {

@@ -32,6 +32,7 @@ import org.example.core.domain.journal.JournalEntry.SkipReason;
 import org.example.core.domain.tool.ToolRegistry;
 import org.example.core.domain.window.SystemPrompt;
 import org.example.core.domain.window.Window;
+import org.example.core.domain.window.WindowBudget;
 import org.junit.jupiter.api.Test;
 
 class StepLoopTest {
@@ -52,8 +53,8 @@ class StepLoopTest {
         FinishTask finish = new FinishTask(journal, user, observer, CLOCK);
         ExecuteCall execute = new ExecuteCall(journal, new FakeToolPort(), new UserConfirmHook(user), observer,
                 Duration.ofSeconds(20), CLOCK);
-        return new StepLoop(journal, model, user, new ToolRegistry(List.of()), new ExitPolicy(limits), finish,
-                execute, observer, SystemPrompt.load(), CLOCK);
+        return new StepLoop(journal, model, user, new ToolRegistry(List.of()), List.of(), new ExitPolicy(limits),
+                new WindowBudget(100_000, 10_000), finish, execute, observer, SystemPrompt.load(), CLOCK);
     }
 
     private static Limits limits() {

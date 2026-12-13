@@ -13,8 +13,11 @@ import static org.example.core.domain.Fixtures.state;
 
 import java.util.List;
 
+import org.example.core.domain.Fixtures;
 import org.example.core.domain.ModelReply;
 import org.example.core.domain.Usage;
+import org.example.core.domain.answer.HumanAnswer;
+import org.example.core.domain.journal.JournalEntry;
 import org.example.core.domain.journal.JournalEntry.CallStatus;
 import org.example.core.domain.journal.JournalEntry.SkipReason;
 import org.junit.jupiter.api.Test;
@@ -108,5 +111,42 @@ class ExitPolicyTest {
         assertCode("CORE-CFG-002", () -> new Limits(1, 0, 1, 1));
         assertCode("CORE-CFG-002", () -> new Limits(1, 1, -1, 1));
         assertCode("CORE-CFG-002", () -> new Limits(1, 1, 1, 0));
+    }
+
+    private static JournalEntry.RunResumed resumed(int no) {
+        return new JournalEntry.RunResumed(Fixtures.TASK, Fixtures.NOW, no, JournalEntry.ResumeAfter.CRASH);
+    }
+
+    @Test
+    void sixthLiftParksTask() {
+        JournalEntry[] fiveLifts = {received(), resumed(1), resumed(2), resumed(3), resumed(4), resumed(5)};
+        JournalEntry[] fourLifts = {received(), resumed(1), resumed(2), resumed(3), resumed(4)};
+
+        assertThat(policy.onStart(state(fiveLifts), ExitPolicy.Mode.RESUME))
+                .isEqualTo(new ExitPolicy.StartDecision.Finish(ExitReason.PARKED));
+        assertThat(policy.onStart(state(fourLifts), ExitPolicy.Mode.RUN))
+                .isEqualTo(new ExitPolicy.StartDecision.Resume(true, JournalEntry.ResumeAfter.CRASH));
+    }
+
+    @Test
+    void unansweredQuestionResumesWithoutLiftEvenAfterLimit() {
+        JournalEntry[] entries = {received(), resumed(1), resumed(2), resumed(3), resumed(4), resumed(5),
+                response(1, call("q", "ask_user")), Fixtures.asked("q")};
+
+        assertThat(policy.onStart(state(entries), ExitPolicy.Mode.RESUME))
+                .isEqualTo(new ExitPolicy.StartDecision.Resume(false, JournalEntry.ResumeAfter.CRASH));
+    }
+
+    @Test
+    void waitingHumanIsSkippedUntilAnswered() {
+        JournalEntry.WaitingHuman waiting = new JournalEntry.WaitingHuman(Fixtures.TASK, Fixtures.NOW, 1,
+                "outfit_send", "t-42:1", "none", "образ");
+        JournalEntry.HumanAnswered cli = new JournalEntry.HumanAnswered(Fixtures.TASK, Fixtures.NOW, 1,
+                HumanAnswer.SENT, JournalEntry.Via.CLI);
+
+        assertThat(policy.onStart(state(received(), waiting), ExitPolicy.Mode.RESUME))
+                .isEqualTo(new ExitPolicy.StartDecision.Skip());
+        assertThat(policy.onStart(state(received(), waiting, cli), ExitPolicy.Mode.RESUME))
+                .isEqualTo(new ExitPolicy.StartDecision.Resume(true, JournalEntry.ResumeAfter.HUMAN_ANSWER));
     }
 }

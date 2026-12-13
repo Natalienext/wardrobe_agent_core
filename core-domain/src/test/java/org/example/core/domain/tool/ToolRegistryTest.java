@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.example.core.domain.Fixtures.assertCode;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
@@ -22,6 +23,27 @@ class ToolRegistryTest {
 
     private static ToolSpec hiddenCheck() {
         return new ToolSpec("outfit_send_check", ToolClass.CHECK, Optional.empty(), false, null, false);
+    }
+
+    @Test
+    void keyParamIsCutFromSchema() {
+        ToolRegistry registry = new ToolRegistry(List.of(read("wardrobe_search"), send("outfit_send_check"),
+                hiddenCheck()));
+        ToolSchema listedSend = new ToolSchema("outfit_send", "Отправить образ", Map.of("type", "object",
+                "properties", Map.of("message_id", Map.of("type", "string"), "text", Map.of("type", "string")),
+                "required", List.of("message_id", "text")));
+        List<ToolSchema> listed = List.of(new ToolSchema("wardrobe_search", "Поиск", Map.of()), listedSend,
+                new ToolSchema("outfit_send_check", "Проверка", Map.of()), new ToolSchema("wardrobe_delete", "", Map.of()));
+
+        List<ToolSchema> forModel = registry.forModel(listed);
+
+        assertThat(forModel).extracting(ToolSchema::name)
+                .containsExactly("wardrobe_search", "outfit_send", ToolRegistry.ASK_USER);
+        ToolSchema send = forModel.get(1);
+        assertThat(((Map<?, ?>) send.parameters().get("properties")).keySet().stream().map(Object::toString).toList()).containsOnly("text");
+        assertThat(((List<?>) send.parameters().get("required")).stream().map(Object::toString).toList()).containsExactly("text");
+        assertThat(send.description()).isEqualTo("Отправить образ");
+        assertThat(((Map<?, ?>) listedSend.parameters().get("properties")).keySet().stream().map(Object::toString).toList()).contains("message_id");
     }
 
     @Test

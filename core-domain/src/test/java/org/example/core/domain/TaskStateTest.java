@@ -51,6 +51,50 @@ class TaskStateTest {
     }
 
     @Test
+    void recordedRefusalWithoutSkipIsSkippedWithoutQuestion() {
+        ToolCall add = call("call_b2", "wardrobe_add_item");
+        TaskState state = state(received(), response(1, add),
+                new JournalEntry.ConfirmAsked(TASK, NOW, "call_b2", "wardrobe_add_item", "?"),
+                new JournalEntry.ConfirmAnswered(TASK, NOW, "call_b2", "правка", new ConfirmationAnswer.Edit("правка"),
+                        false));
+
+        assertThat(state.nextAction(POLICY))
+                .isEqualTo(new NextAction.SkipRecorded(add, new ConfirmationAnswer.Edit("правка")));
+    }
+
+    @Test
+    void restartOnUnansweredQuestionIsNotLift() {
+        TaskState question = state(received(), response(1, call("q", "ask_user")), asked("q"));
+        TaskState confirm = state(received(), response(1, call("c", "wardrobe_add_item")),
+                new JournalEntry.ConfirmAsked(TASK, NOW, "c", "wardrobe_add_item", "?"));
+        TaskState answered = state(received(), response(1, call("q", "ask_user")), asked("q"), userReply("q"));
+
+        assertThat(question.isLift()).isFalse();
+        assertThat(confirm.isLift()).isFalse();
+        assertThat(answered.isLift()).isTrue();
+    }
+
+    @Test
+    void modelUnavailableDoesNotCountLift() {
+        TaskState stopped = state(received(), new JournalEntry.RunStopped(TASK, NOW, "model_unavailable",
+                "CORE-MDL-001"));
+
+        assertThat(stopped.isLift()).isFalse();
+        assertThat(state(received()).isLift()).isTrue();
+    }
+
+    @Test
+    void finishedTaskIsNotLiftAndResumesAreCounted() {
+        TaskState resumed = state(received(), new JournalEntry.RunResumed(TASK, NOW, 1,
+                JournalEntry.ResumeAfter.CRASH), new JournalEntry.RunResumed(TASK, NOW, 2,
+                JournalEntry.ResumeAfter.CRASH), response(1, reply("итог", 10)),
+                new JournalEntry.RunDone(TASK, NOW, ExitReason.DONE, "итог", List.of(), List.of()));
+
+        assertThat(resumed.isLift()).isFalse();
+        assertThat(resumed.resumeCount()).isEqualTo(2);
+    }
+
+    @Test
     void allCallsAnsweredCallsModel() {
         TaskState state = state(received(), response(1, call("call_a1", "ask_user")), asked("call_a1"),
                 userReply("call_a1"));

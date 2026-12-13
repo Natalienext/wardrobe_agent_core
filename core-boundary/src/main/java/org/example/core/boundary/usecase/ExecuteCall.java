@@ -94,19 +94,32 @@ public class ExecuteCall {
         boolean auto = decision instanceof HookDecision.Proceed proceed && proceed.auto();
         journal.append(new JournalEntry.ConfirmAnswered(asked.taskId(), clock.instant(), asked.toolCallId(),
                 decision.text(), answer, auto));
+        if (answer instanceof ConfirmationAnswer.Yes) {
+            return true;
+        }
+        skip(asked.taskId(), asked.toolCallId(), asked.tool(), answer);
+        return false;
+    }
+
+    /**
+     * Записанные «нет» или правка без {@code call_skipped} (падение между ними): {@code call_skipped} по записанному
+     * ответу, без нового вопроса (решение 31).
+     */
+    public void skipRecorded(TaskId taskId, ToolCall call, ConfirmationAnswer answer) {
+        skip(taskId, call.id(), call.name(), answer);
+    }
+
+    private void skip(TaskId taskId, String toolCallId, String tool, ConfirmationAnswer answer) {
         switch (answer) {
-            case ConfirmationAnswer.Yes yes -> {
-                return true;
-            }
-            case ConfirmationAnswer.No no -> journal.append(new JournalEntry.CallSkipped(asked.taskId(),
-                    clock.instant(), asked.toolCallId(), asked.tool(), SkipReason.REFUSED,
+            case ConfirmationAnswer.Yes yes -> throw new IllegalArgumentException("yes is not a skip");
+            case ConfirmationAnswer.No no -> journal.append(new JournalEntry.CallSkipped(taskId, clock.instant(),
+                    toolCallId, tool, SkipReason.REFUSED,
                     "{\"status\":\"not_executed\",\"reason\":\"user_refused\"}"));
-            case ConfirmationAnswer.Edit edit -> journal.append(new JournalEntry.CallSkipped(asked.taskId(),
-                    clock.instant(), asked.toolCallId(), asked.tool(), SkipReason.EDITED,
+            case ConfirmationAnswer.Edit edit -> journal.append(new JournalEntry.CallSkipped(taskId, clock.instant(),
+                    toolCallId, tool, SkipReason.EDITED,
                     "{\"status\":\"not_executed\",\"reason\":\"user_edit\",\"user_text\":"
                             + ToolResults.quote(edit.text()) + "}"));
         }
-        return false;
     }
 
     private JournalEntry.CallEnd end(TaskId taskId, int callNo, CallStatus status, String result, String errorCode) {
