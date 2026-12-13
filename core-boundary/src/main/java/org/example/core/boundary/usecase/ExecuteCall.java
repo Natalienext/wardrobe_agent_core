@@ -1,0 +1,123 @@
+package org.example.core.boundary.usecase;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+import org.example.core.boundary.ext.BeforeCallHook;
+import org.example.core.boundary.ext.CoreEvent;
+import org.example.core.boundary.ext.CoreObserver;
+import org.example.core.boundary.ext.HookDecision;
+import org.example.core.boundary.ext.PendingCall;
+import org.example.core.boundary.port.JournalPort;
+import org.example.core.boundary.port.ToolOutcome;
+import org.example.core.boundary.port.ToolPort;
+import org.example.core.domain.CallKeys;
+import org.example.core.domain.TaskId;
+import org.example.core.domain.TaskState;
+import org.example.core.domain.ToolCall;
+import org.example.core.domain.answer.ConfirmationAnswer;
+import org.example.core.domain.journal.JournalEntry;
+import org.example.core.domain.journal.JournalEntry.CallStatus;
+import org.example.core.domain.journal.JournalEntry.DecidedBy;
+import org.example.core.domain.journal.JournalEntry.SkipReason;
+import org.example.core.domain.tool.ToolSpec;
+
+/**
+ * Исполнение вызова (раздел 7 design): для {@code confirm=true} — {@code confirm_asked} → hook →
+ * {@code confirm_answered}; «да» → {@code call_begin} с ключом {@link CallKeys} → {@link ToolPort#call} →
+ * {@code call_end}; «нет» и правка → {@code call_skipped}, инструмент не вызывается.
+ */
+public class ExecuteCall {
+
+    private final JournalPort journal;
+    private final ToolPort tools;
+    private final BeforeCallHook hook;
+    private final CoreObserver observer;
+    private final Duration timeout;
+    private final Clock clock;
+
+    public ExecuteCall(JournalPort journal, ToolPort tools, BeforeCallHook hook, CoreObserver observer,
+            Duration timeout, Clock clock) {
+        this.journal = journal;
+        this.tools = tools;
+        this.hook = hook;
+        this.observer = observer;
+        this.timeout = timeout;
+        this.clock = clock;
+    }
+
+    public void execute(TaskId taskId, TaskState state, ToolCall call, ToolSpec spec, boolean confirmed) {
+        if (spec.confirm() && !confirmed) {
+            JournalEntry.ConfirmAsked asked = new JournalEntry.ConfirmAsked(taskId, clock.instant(), call.id(),
+                    call.name(), shown(call));
+            journal.append(asked);
+            if (!confirm(asked)) {
+                return;
+            }
+        }
+        int callNo = (int) state.entries().stream().filter(JournalEntry.CallBegin.class::isInstance).count() + 1;
+        Map<String, Object> args = new LinkedHashMap<>(call.arguments());
+        String key = null;
+        if (spec.keyParam() != null) {
+            key = CallKeys.derive(taskId, callNo);
+            args.put(spec.keyParam(), key);
+        }
+        journal.append(new JournalEntry.CallBegin(taskId, clock.instant(), callNo, call.id(), call.name(), spec.cls(),
+                args, key));
+        JournalEntry.CallEnd end = switch (tools.call(call.name(), args, timeout)) {
+            case ToolOutcome.Ok ok -> end(taskId, callNo, CallStatus.OK, ok.text(), null);
+            case ToolOutcome.Failed failed -> end(taskId, callNo, CallStatus.ERROR, failed.text(), failed.code());
+            case ToolOutcome.Unknown unknown -> end(taskId, callNo, CallStatus.UNKNOWN,
+                    ToolResults.error("CORE-TOOL-003", "tool " + call.name() + " timed out, outcome unknown"),
+                    "CORE-TOOL-003");
+        };
+        journal.append(end);
+        Observers.notify(observer, new CoreEvent.ToolCalled(taskId, callNo, call.name(), end.status()));
+    }
+
+    /** Записанное подтверждение без ответа (AC-14): показать снова тот же текст. */
+    public void askAgain(JournalEntry.ConfirmAsked asked) {
+        confirm(asked);
+    }
+
+    /** Hook → {@code confirm_answered}; «нет» и правка сразу дают {@code call_skipped}. Возвращает «да». */
+    private boolean confirm(JournalEntry.ConfirmAsked asked) {
+        HookDecision decision = hook.before(new PendingCall(asked.taskId(), asked.toolCallId(), asked.tool(),
+                asked.shown()));
+        ConfirmationAnswer answer = switch (decision) {
+            case HookDecision.Proceed proceed -> new ConfirmationAnswer.Yes();
+            case HookDecision.Refuse refuse -> new ConfirmationAnswer.No();
+            case HookDecision.Edit edit -> new ConfirmationAnswer.Edit(edit.text());
+        };
+        boolean auto = decision instanceof HookDecision.Proceed proceed && proceed.auto();
+        journal.append(new JournalEntry.ConfirmAnswered(asked.taskId(), clock.instant(), asked.toolCallId(),
+                decision.text(), answer, auto));
+        switch (answer) {
+            case ConfirmationAnswer.Yes yes -> {
+                return true;
+            }
+            case ConfirmationAnswer.No no -> journal.append(new JournalEntry.CallSkipped(asked.taskId(),
+                    clock.instant(), asked.toolCallId(), asked.tool(), SkipReason.REFUSED,
+                    "{\"status\":\"not_executed\",\"reason\":\"user_refused\"}"));
+            case ConfirmationAnswer.Edit edit -> journal.append(new JournalEntry.CallSkipped(asked.taskId(),
+                    clock.instant(), asked.toolCallId(), asked.tool(), SkipReason.EDITED,
+                    "{\"status\":\"not_executed\",\"reason\":\"user_edit\",\"user_text\":"
+                            + ToolResults.quote(edit.text()) + "}"));
+        }
+        return false;
+    }
+
+    private JournalEntry.CallEnd end(TaskId taskId, int callNo, CallStatus status, String result, String errorCode) {
+        return new JournalEntry.CallEnd(taskId, clock.instant(), callNo, status, result, errorCode, DecidedBy.TOOL,
+                false);
+    }
+
+    /** Точные данные вызова для подтверждения (решение 4). */
+    private static String shown(ToolCall call) {
+        StringBuilder text = new StringBuilder("Выполнить ").append(call.name()).append(':');
+        call.arguments().forEach((name, value) -> text.append("\n  ").append(name).append(": ").append(value));
+        return text.append("\n1 — да, 2 — нет, другой текст — правка").toString();
+    }
+}
