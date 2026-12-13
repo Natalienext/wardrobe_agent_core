@@ -312,6 +312,7 @@ Payload пишет `JournalCodec` (Jackson) из domain-record, без объе�
 | Имя | Класс | Проверка | Подтверждение | Видит модель | Ключ |
 |---|---|---|---|---|---|
 | `wardrobe_search` | `READ` | — | нет | да | — |
+| `wardrobe_get_item` | `READ` | — | нет | да | — |
 | `wardrobe_add_item` | `WRITE_KEYED` | — | да | да | `idempotency_key` |
 | `outfit_send` | `IRREVERSIBLE` | `outfit_send_check` | да | да | `message_id` |
 | `outfit_send_check` | `CHECK` | — | нет | **нет** | — |
@@ -323,7 +324,7 @@ Payload пишет `JournalCodec` (Jackson) из domain-record, без объе�
 
 `ExecuteCall` для `confirm=true` (решение 4, AC-6): `confirmed` (решение 29) — сразу `call_begin`; иначе `confirm_asked` → hook (пустой ответ — вопрос снова) → `confirm_answered` → Yes → `call_begin`; No → `call_skipped{refused}`, модели `{"status":"not_executed","reason":"user_refused"}`; Edit → `call_skipped{edited}`, модели `{…,"reason":"user_edit","user_text":"…"}`. `CORE_AUTO_CONFIRM=1` → `AutoConfirmHook` отвечает «1» с `auto: true`.
 
-Классификация MCP (`McpToolAdapter`): `isError=false` → `Ok`; `isError=true` и JSON с `code` `WRD-VAL-`/`WRD-STATE-`/`WRD-SEND-002` → `Failed`; `WRD-SEND-001`, `WRD-NET-*`, текст без кода, `McpError`, таймаут → `Unknown`; JSON-RPC `-32602 Tool not found` (R-13) → `Failed("CORE-TOOL-001")`.
+Классификация MCP (`McpToolAdapter`): `isError=false` → `Ok`; `isError=true` и JSON с `code` `WRD-VAL-`/`WRD-STATE-`/`WRD-NF-`/`WRD-SEND-002` → `Failed`; `WRD-SEND-001`, `WRD-NET-*`, текст без кода, `McpError`, таймаут → `Unknown`; JSON-RPC `-32602 Tool not found` (R-13) → `Failed("CORE-TOOL-001")`.
 
 ## 8. Точки падения и матрица (`core-adapter/.../fault/`)
 
@@ -360,6 +361,7 @@ Payload пишет `JournalCodec` (Jackson) из domain-record, без объе�
 | `GET /api/messages/{message_id}/status` | — | 200 `{message_id, status: sent\|not_sent\|unknown, attempts}` | — |
 | `GET /api/stats` | — | 200 `{items_total, items_created, reads, send_attempts, messages_sent}` | — |
 | `GET /api/items` | как сейчас (R-93) | как сейчас; +1 к `reads` | как сейчас |
+| `GET /api/items/{id}` | — | 200 `{id, description, type, colors, season}`; +1 к `reads` | `WRD-NF-001` |
 
 Поля: `idempotency_key` 1..100; `description` 1..500; `type` ∈ `ItemType`, `season` ∈ `Season`, `colors` — непустое множество из `Color` (неверное → 400 со списком допустимых, решение 3, R-14); `message_id` 1..100; `text` 1..4096.
 
@@ -378,6 +380,9 @@ Payload пишет `JournalCodec` (Jackson) из domain-record, без объе�
 | `wardrobe_add_item` | `idempotency_key`, `description`, `type`, `colors`, `season` (enum, R-12) | `readOnly=false, idempotent=true, destructive=false` |
 | `outfit_send` | `message_id`, `text` | `readOnly=false, idempotent=false, destructive=true, openWorld=true` |
 | `outfit_send_check` | `message_id` | `readOnly=true, idempotent=true` |
+| `wardrobe_get_item` | `id` | `readOnly=true, idempotent=true` |
+
+Задание 5 просит отдельный инструмент чтения записи: поиск по фильтрам (`wardrobe_search`) и получение вещи по id — разные назначения.
 
 `WardrobeApiClient`: соединение 2 с, чтение `wardrobe.api-read-timeout` = 15 с (меньше 20 с ядра; сейчас таймаутов нет, R-7). С `isError=true`: 4xx → тело API (R-4); 5xx → `WRD-NET-002` (R-6); сеть или таймаут → `WRD-NET-001`.
 
@@ -402,8 +407,9 @@ Payload пишет `JournalCodec` (Jackson) из domain-record, без объе�
 | `WRD-SEND-002` | 502 | Telegram отказал (4xx), `FAILED` | `Telegram rejected message: <description>` |
 | `WRD-NET-001` | — (MCP) | API недоступен или таймаут | `Сервис гардероба недоступен` |
 | `WRD-NET-002` | — (MCP) | API ответил 5xx | `Wardrobe API error <status>` |
+| `WRD-NF-001` | 404 | вещи с таким id нет | `item <id> not found` |
 
-Тесты Л6: `sameKeyReturnsPreviousItemWithoutSecondInsert`, `sameKeyDifferentPayloadIsState001`, `secondSendCreatesSecondEffect`, `statusIsSentAfterSend`, `statusIsNotSentForUnknownId`, `statusIsUnknownWhileAttemptStarted`, `seedLoadsOnlyIntoEmptyDatabase` (два старта на одном файле), `newItemIdsAreUniqueAcrossRestarts` (две вставки, рестарт, ещё две — id разные, ≥ 1000), `newToolsAreListed`.
+Тесты Л6: `sameKeyReturnsPreviousItemWithoutSecondInsert`, `sameKeyDifferentPayloadIsState001`, `secondSendCreatesSecondEffect`, `statusIsSentAfterSend`, `statusIsNotSentForUnknownId`, `statusIsUnknownWhileAttemptStarted`, `getItemReturnsItemAndCountsRead`, `unknownItemIdIsNf001`, `seedLoadsOnlyIntoEmptyDatabase` (два старта на одном файле), `newItemIdsAreUniqueAcrossRestarts` (две вставки, рестарт, ещё две — id разные, ≥ 1000), `newToolsAreListed`.
 
 ## 10. Настройки ядра (env)
 
@@ -434,6 +440,8 @@ Payload пишет `JournalCodec` (Jackson) из domain-record, без объе�
 | `core-boundary` | юнит на фейках | все use case | `FakeModel` (ответы, счётчик, отказ), `FakeToolPort` (счётчик эффектов, дедуп, `Unknown`), `InMemoryJournal`, `FakeMemory` (отказ, таймаут, 409), `ScriptedUser`, `RecordingObserver` |
 | `core-adapter` | интеграционные | `SqliteJournalTest` (переоткрытие, триггеры, индексы, `journal_id`); `JournalLockTest`; `JournalDurabilityIT` (дочерний JVM пишет и делает `halt`); `JournalCodecTest`; `OpenAiModelAdapterTest` (записанный ответ: вызовы, usage, `finish_reason`); `HttpMemoryAdapterTest` (таймаут, 409 `007/008/002`, 404, `{context, ids}`); `McpToolAdapterIT` (настоящий `wardrobe-mcp` + API на временной H2: `Ok/Failed/Unknown`, `-32602`, смерть процесса) | сеть — локальный `HttpServer` |
 | e2e | процесс | `KillMatrixIT` — 8 строк раздела 8 по `/api/stats`; смоук с настоящей моделью — вручную | `scripted`, заглушка |
+
+**Л6 в тестах ядра** (`McpToolAdapterIT`, `MainIT`, `KillMatrixIT`): собранные jar `wardrobe-api` и `wardrobe-mcp` берутся из `${L6_HOME:-../mcp_hermes}/*/target`. Тест сам запускает API на свободном порту с временным `WARDROBE_DB_PATH` и `wardrobe.sender=stub`, каждый прогон — с чистой базы. Нет jar — тест падает с сообщением «соберите Л6: `mvn package` в mcp_hermes», а не пропускается: зелёная сборка без матрицы ничего не доказывает.
 
 Тест — фраза о поведении.
 
