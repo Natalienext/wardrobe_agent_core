@@ -101,6 +101,7 @@
 **М14: MCP-клиент**
 - Файлы: `core-adapter/pom.xml` — mcp-core; `A/tool/McpToolAdapter.java` — stdio, `listTools`, `call` с таймаутом, классификация `Ok/Failed/Unknown`, `-32602` → `CORE-TOOL-001`, `CORE-MCP-001/002`; `A/tool/RegistryLoader.java` — `registry.json` → `ToolRegistry`; `D/tool/ToolRegistry.java` — сверка с `tools/list` (`CORE-REG-002`); `core-adapter/src/main/resources/{registry.json,registry-nocheck.json}`.
 - Тесты: `At/tool/RegistryLoaderTest` — оба файла читаются, нарушение → `CORE-REG-001`; `Dt/tool/ToolRegistryTest` — нет в `tools/list` → `CORE-REG-002`; `At/support/L6Process.java` — поиск jar по `L6_HOME`, запуск API на свободном порту с временной базой, понятная ошибка без jar; `At/tool/McpToolAdapterIT` — настоящий `wardrobe-mcp` + API на временной H2: `Ok`, `Failed` (`WRD-VAL-`), `Unknown` (API остановлен), `-32602`, смерть процесса.
+- Добавлено после плана (решение 34): `D/tool/ArgumentsCheck.java` — проверка аргументов по `inputSchema` (обязательные поля, типы) до `call_begin`, тест `missingOrMistypedArgumentIsSkippedAsInvalid`.
 - Приёмка: AC-10, I-5.
 - Проверка: `mvn -q verify -pl core-adapter -am` (jar Л6 собраны М11)
 - Зависит от: М11, М4

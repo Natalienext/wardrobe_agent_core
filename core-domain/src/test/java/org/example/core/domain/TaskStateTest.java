@@ -15,8 +15,10 @@ import static org.example.core.domain.Fixtures.state;
 import static org.example.core.domain.Fixtures.userReply;
 
 import java.util.List;
+import java.util.Optional;
 
 import org.example.core.domain.answer.ConfirmationAnswer;
+import org.example.core.domain.answer.HumanAnswer;
 import org.example.core.domain.exit.ExitPolicy;
 import org.example.core.domain.exit.ExitReason;
 import org.example.core.domain.exit.Limits;
@@ -60,6 +62,31 @@ class TaskStateTest {
 
         assertThat(state.nextAction(POLICY))
                 .isEqualTo(new NextAction.SkipRecorded(add, new ConfirmationAnswer.Edit("правка")));
+    }
+
+    @Test
+    void openCallIsRecoveredBeforeAnythingElse() {
+        JournalEntry.CallBegin open = begin(1, "call_a1");
+        TaskState state = state(received(), response(1, call("call_a1", "wardrobe_search")), open);
+
+        assertThat(state.nextAction(POLICY)).isEqualTo(new NextAction.Recover(open, Optional.empty()));
+    }
+
+    @Test
+    void openCallWaitsForHumanThenIsRecoveredWithLastAnswer() {
+        JournalEntry.CallBegin open = begin(1, "call_a1");
+        JournalEntry.WaitingHuman waiting = new JournalEntry.WaitingHuman(TASK, NOW, 1, "outfit_send", "t-42:1",
+                "unknown", "образ");
+        JournalEntry.HumanAnswered retry = new JournalEntry.HumanAnswered(TASK, NOW, 1, HumanAnswer.RETRY,
+                JournalEntry.Via.CHAT);
+        JournalEntry.ModelResponse response = response(1, call("call_a1", "outfit_send"));
+
+        assertThat(state(received(), response, open, waiting).nextAction(POLICY))
+                .isEqualTo(new NextAction.WaitHuman(waiting));
+        assertThat(state(received(), response, open, waiting, retry).nextAction(POLICY))
+                .isEqualTo(new NextAction.Recover(open, Optional.of(HumanAnswer.RETRY)));
+        assertThat(state(received(), response, open, waiting, retry, waiting).nextAction(POLICY))
+                .isEqualTo(new NextAction.WaitHuman(waiting));
     }
 
     @Test

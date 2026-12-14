@@ -16,6 +16,10 @@ public sealed interface CoreEvent {
     record ToolCalled(TaskId taskId, int callNo, String tool, CallStatus status) implements CoreEvent {
     }
 
+    /** Исход необратимого вызова неизвестен: записан {@code waiting_human}. */
+    record WaitingHuman(TaskId taskId, int callNo) implements CoreEvent {
+    }
+
     record TaskStopped(TaskId taskId, String reason) implements CoreEvent {
     }
 

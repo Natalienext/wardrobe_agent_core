@@ -32,6 +32,7 @@ import org.example.core.domain.exit.Limits;
 import org.example.core.domain.journal.JournalEntry;
 import org.example.core.domain.journal.JournalEntry.CallStatus;
 import org.example.core.domain.journal.JournalEntry.SkipReason;
+import org.example.core.domain.recovery.ClassRecoveryPolicy;
 import org.example.core.domain.tool.ToolClass;
 import org.example.core.domain.tool.ToolRegistry;
 import org.example.core.domain.tool.ToolSchema;
@@ -60,9 +61,12 @@ class ExecuteCallTest {
 
     private StepLoop loop(ScriptedUser user, BeforeCallHook hook, Limits limits) {
         FinishTask finish = new FinishTask(journal, user, observer, CLOCK);
-        ExecuteCall execute = new ExecuteCall(journal, tools, hook, observer, Duration.ofSeconds(20), CLOCK);
+        RecoverCall recover = new RecoverCall(journal, tools, REGISTRY, new ClassRecoveryPolicy(),
+                observer, Duration.ofSeconds(20), CLOCK);
+        ExecuteCall execute = new ExecuteCall(journal, tools, hook, recover, observer,
+                Duration.ofSeconds(20), CLOCK);
         return new StepLoop(journal, model, user, REGISTRY, tools.listTools(), new ExitPolicy(limits),
-                new WindowBudget(100_000, 10_000), finish, execute, observer, SystemPrompt.load(), CLOCK);
+                new WindowBudget(100_000, 10_000), finish, execute, recover, observer, SystemPrompt.load(), CLOCK);
     }
 
     private StepLoop loop(ScriptedUser user) {
@@ -145,7 +149,7 @@ class ExecuteCallTest {
                 .thenCalls(call("c2", "wardrobe_search", Map.of()))
                 .thenText("итог");
         tools.then(new ToolOutcome.Failed("WRD-VAL-003", "{\"code\":\"WRD-VAL-003\"}"))
-                .then(new ToolOutcome.Unknown("timeout"));
+                .then(new ToolOutcome.Unknown("timeout")).then(new ToolOutcome.Unknown("timeout"));
 
         loop(new ScriptedUser()).run(TASK);
 

@@ -15,6 +15,7 @@ import java.util.List;
 
 import org.example.core.domain.Fixtures;
 import org.example.core.domain.ModelReply;
+import org.example.core.domain.TaskId;
 import org.example.core.domain.Usage;
 import org.example.core.domain.answer.HumanAnswer;
 import org.example.core.domain.journal.JournalEntry;
@@ -148,5 +149,22 @@ class ExitPolicyTest {
                 .isEqualTo(new ExitPolicy.StartDecision.Skip());
         assertThat(policy.onStart(state(received(), waiting, cli), ExitPolicy.Mode.RESUME))
                 .isEqualTo(new ExitPolicy.StartDecision.Resume(true, JournalEntry.ResumeAfter.HUMAN_ANSWER));
+    }
+
+    @Test
+    void remindedTaskIsAutoClosedOnlyByNewTask() {
+        JournalEntry.WaitingHuman waiting = new JournalEntry.WaitingHuman(Fixtures.TASK, Fixtures.NOW, 1,
+                "outfit_send", "t-42:1", "none", "образ");
+        JournalEntry.ReminderShown reminder = new JournalEntry.ReminderShown(Fixtures.TASK, Fixtures.NOW,
+                new TaskId("t-43"));
+
+        assertThat(policy.onStart(state(received(), waiting), ExitPolicy.Mode.RUN))
+                .isEqualTo(new ExitPolicy.StartDecision.Skip());
+        assertThat(policy.onStart(state(received(), waiting, reminder), ExitPolicy.Mode.RESUME))
+                .isEqualTo(new ExitPolicy.StartDecision.Skip());
+        assertThat(policy.onStart(state(received(), waiting, reminder), ExitPolicy.Mode.RUN))
+                .isEqualTo(new ExitPolicy.StartDecision.Finish(ExitReason.AUTO_CLOSED));
+        assertThat(policy.onStart(state(received(), waiting, reminder, waiting), ExitPolicy.Mode.RUN))
+                .isEqualTo(new ExitPolicy.StartDecision.Skip());
     }
 }

@@ -31,6 +31,7 @@ import org.example.core.domain.journal.JournalEntry;
 import org.example.core.domain.journal.JournalEntry.CallStatus;
 import org.example.core.domain.journal.JournalEntry.DecidedBy;
 import org.example.core.domain.journal.JournalEntry.ResumeAfter;
+import org.example.core.domain.recovery.ClassRecoveryPolicy;
 import org.example.core.domain.tool.ToolClass;
 import org.example.core.domain.tool.ToolRegistry;
 import org.example.core.domain.tool.ToolSpec;
@@ -54,11 +55,13 @@ class StartUseCaseTest {
     private StartUseCase start(ScriptedUser user, Limits limits) {
         ExitPolicy policy = new ExitPolicy(limits);
         FinishTask finish = new FinishTask(journal, user, observer, CLOCK);
-        ExecuteCall execute = new ExecuteCall(journal, tools, new UserConfirmHook(user), observer,
+        RecoverCall recover = new RecoverCall(journal, tools, REGISTRY, new ClassRecoveryPolicy(),
+                observer, Duration.ofSeconds(20), CLOCK);
+        ExecuteCall execute = new ExecuteCall(journal, tools, new UserConfirmHook(user), recover, observer,
                 Duration.ofSeconds(20), CLOCK);
         StepLoop loop = new StepLoop(journal, model, user, REGISTRY, tools.listTools(), policy,
-                new WindowBudget(100_000, 10_000), finish, execute, observer, SystemPrompt.load(), CLOCK);
-        return new StartUseCase(journal, loop, finish, policy, "u1", CLOCK);
+                new WindowBudget(100_000, 10_000), finish, execute, recover, observer, SystemPrompt.load(), CLOCK);
+        return new StartUseCase(journal, loop, finish, policy, user, "u1", CLOCK);
     }
 
     private StartUseCase start(ScriptedUser user) {

@@ -27,22 +27,25 @@ import org.example.core.domain.tool.ToolSpec;
 /**
  * Исполнение вызова (раздел 7 design): для {@code confirm=true} — {@code confirm_asked} → hook →
  * {@code confirm_answered}; «да» → {@code call_begin} с ключом {@link CallKeys} → {@link ToolPort#call} →
- * {@code call_end}; «нет» и правка → {@code call_skipped}, инструмент не вызывается.
+ * {@code call_end}; исход неизвестен → {@link RecoverCall}; «нет» и правка → {@code call_skipped}, инструмент не
+ * вызывается.
  */
 public class ExecuteCall {
 
     private final JournalPort journal;
     private final ToolPort tools;
     private final BeforeCallHook hook;
+    private final RecoverCall recoverCall;
     private final CoreObserver observer;
     private final Duration timeout;
     private final Clock clock;
 
-    public ExecuteCall(JournalPort journal, ToolPort tools, BeforeCallHook hook, CoreObserver observer,
-            Duration timeout, Clock clock) {
+    public ExecuteCall(JournalPort journal, ToolPort tools, BeforeCallHook hook, RecoverCall recoverCall,
+            CoreObserver observer, Duration timeout, Clock clock) {
         this.journal = journal;
         this.tools = tools;
         this.hook = hook;
+        this.recoverCall = recoverCall;
         this.observer = observer;
         this.timeout = timeout;
         this.clock = clock;
@@ -64,17 +67,14 @@ public class ExecuteCall {
             key = CallKeys.derive(taskId, callNo);
             args.put(spec.keyParam(), key);
         }
-        journal.append(new JournalEntry.CallBegin(taskId, clock.instant(), callNo, call.id(), call.name(), spec.cls(),
-                args, key));
-        JournalEntry.CallEnd end = switch (tools.call(call.name(), args, timeout)) {
-            case ToolOutcome.Ok ok -> end(taskId, callNo, CallStatus.OK, ok.text(), null);
-            case ToolOutcome.Failed failed -> end(taskId, callNo, CallStatus.ERROR, failed.text(), failed.code());
-            case ToolOutcome.Unknown unknown -> end(taskId, callNo, CallStatus.UNKNOWN,
-                    ToolResults.error("CORE-TOOL-003", "tool " + call.name() + " timed out, outcome unknown"),
-                    "CORE-TOOL-003");
-        };
-        journal.append(end);
-        Observers.notify(observer, new CoreEvent.ToolCalled(taskId, callNo, call.name(), end.status()));
+        JournalEntry.CallBegin begin = new JournalEntry.CallBegin(taskId, clock.instant(), callNo, call.id(),
+                call.name(), spec.cls(), args, key);
+        journal.append(begin);
+        switch (tools.call(call.name(), args, timeout)) {
+            case ToolOutcome.Ok ok -> end(begin, CallStatus.OK, ok.text(), null);
+            case ToolOutcome.Failed failed -> end(begin, CallStatus.ERROR, failed.text(), failed.code());
+            case ToolOutcome.Unknown unknown -> recoverCall.liveUnknown(spec, begin, unknown);
+        }
     }
 
     /** Записанное подтверждение без ответа (AC-14): показать снова тот же текст. */
@@ -122,9 +122,10 @@ public class ExecuteCall {
         }
     }
 
-    private JournalEntry.CallEnd end(TaskId taskId, int callNo, CallStatus status, String result, String errorCode) {
-        return new JournalEntry.CallEnd(taskId, clock.instant(), callNo, status, result, errorCode, DecidedBy.TOOL,
-                false);
+    private void end(JournalEntry.CallBegin begin, CallStatus status, String result, String errorCode) {
+        journal.append(new JournalEntry.CallEnd(begin.taskId(), clock.instant(), begin.callNo(), status, result,
+                errorCode, DecidedBy.TOOL, false));
+        Observers.notify(observer, new CoreEvent.ToolCalled(begin.taskId(), begin.callNo(), begin.tool(), status));
     }
 
     /** Точные данные вызова для подтверждения (решение 4). */

@@ -29,6 +29,7 @@ import org.example.core.domain.exit.ExitReason;
 import org.example.core.domain.exit.Limits;
 import org.example.core.domain.journal.JournalEntry;
 import org.example.core.domain.journal.JournalEntry.SkipReason;
+import org.example.core.domain.recovery.ClassRecoveryPolicy;
 import org.example.core.domain.tool.ToolRegistry;
 import org.example.core.domain.window.SystemPrompt;
 import org.example.core.domain.window.Window;
@@ -51,10 +52,12 @@ class StepLoopTest {
 
     private StepLoop loop(ScriptedUser user, Limits limits, RecordingObserver observer) {
         FinishTask finish = new FinishTask(journal, user, observer, CLOCK);
-        ExecuteCall execute = new ExecuteCall(journal, new FakeToolPort(), new UserConfirmHook(user), observer,
+        RecoverCall recover = new RecoverCall(journal, new FakeToolPort(), new ToolRegistry(List.of()),
+                new ClassRecoveryPolicy(), observer, Duration.ofSeconds(20), CLOCK);
+        ExecuteCall execute = new ExecuteCall(journal, new FakeToolPort(), new UserConfirmHook(user), recover, observer,
                 Duration.ofSeconds(20), CLOCK);
         return new StepLoop(journal, model, user, new ToolRegistry(List.of()), List.of(), new ExitPolicy(limits),
-                new WindowBudget(100_000, 10_000), finish, execute, observer, SystemPrompt.load(), CLOCK);
+                new WindowBudget(100_000, 10_000), finish, execute, recover, observer, SystemPrompt.load(), CLOCK);
     }
 
     private static Limits limits() {

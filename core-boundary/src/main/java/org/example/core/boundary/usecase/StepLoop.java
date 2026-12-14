@@ -19,6 +19,8 @@ import org.example.core.domain.TaskId;
 import org.example.core.domain.TaskState;
 import org.example.core.domain.ToolCall;
 import org.example.core.domain.answer.DialogAnswer;
+import org.example.core.domain.answer.HumanAnswer;
+import org.example.core.domain.exit.ExitActions;
 import org.example.core.domain.exit.ExitPolicy;
 import org.example.core.domain.exit.ExitReason;
 import org.example.core.domain.journal.JournalEntry;
@@ -58,6 +60,7 @@ public class StepLoop {
     private final WindowBudget budget;
     private final FinishTask finishTask;
     private final ExecuteCall executeCall;
+    private final RecoverCall recoverCall;
     private final CoreObserver observer;
     private final SystemPrompt prompt;
     private final Clock clock;
@@ -65,7 +68,8 @@ public class StepLoop {
     /** {@code listedTools} — ответ {@code tools/list} сервера; модель видит его пересечение с реестром. */
     public StepLoop(JournalPort journal, ModelPort model, UserPort user, ToolRegistry registry,
             List<ToolSchema> listedTools, ExitPolicy policy, WindowBudget budget, FinishTask finishTask,
-            ExecuteCall executeCall, CoreObserver observer, SystemPrompt prompt, Clock clock) {
+            ExecuteCall executeCall, RecoverCall recoverCall, CoreObserver observer, SystemPrompt prompt,
+            Clock clock) {
         this.journal = journal;
         this.model = model;
         this.user = user;
@@ -75,6 +79,7 @@ public class StepLoop {
         this.budget = budget;
         this.finishTask = finishTask;
         this.executeCall = executeCall;
+        this.recoverCall = recoverCall;
         this.observer = observer;
         this.prompt = prompt;
         this.clock = clock;
@@ -97,12 +102,39 @@ public class StepLoop {
                         return stopped.get();
                     }
                 }
+                case NextAction.WaitHuman wait -> {
+                    if (!askHuman(wait.waiting())) {
+                        return new Outcome.Finished(policy.onHumanDeferred());
+                    }
+                }
+                case NextAction.Recover recover -> recoverCall.recover(recover.openCall(), recover.answer());
                 case NextAction.AskConfirmAgain again -> executeCall.askAgain(again.confirm());
                 case NextAction.AskQuestionAgain again -> askUntilAnswered(again.question());
                 case NextAction.HandleCall handle -> handleCall(taskId, state, handle.call(), handle.confirmed());
                 case NextAction.SkipRecorded skip -> executeCall.skipRecorded(taskId, skip.call(), skip.answer());
             }
         }
+    }
+
+    /**
+     * Вопрос об исходе отправки (решение 25): принимаются только {@code 1/2/3}, иное — вопрос снова. Enter или нет
+     * терминала — {@code false} и подсказка {@code core answer}; ответ — {@code human_answer{via: chat}}.
+     */
+    boolean askHuman(JournalEntry.WaitingHuman waiting) {
+        String question = "Задача " + waiting.taskId() + ": неизвестно, дошло ли сообщение:\n" + waiting.messageText();
+        HumanAnswer.ChatReply reply = new HumanAnswer.ChatReply.Invalid();
+        while (user.interactive() && reply instanceof HumanAnswer.ChatReply.Invalid) {
+            reply = HumanAnswer.parseChat(user.ask(question
+                    + "\n1 — дошло, 2 — отправить ещё раз, 3 — не отправлять, Enter — отвечу позже"));
+        }
+        if (reply instanceof HumanAnswer.ChatReply.Answered answered) {
+            journal.append(new JournalEntry.HumanAnswered(waiting.taskId(), clock.instant(), waiting.callNo(),
+                    answered.answer(), JournalEntry.Via.CHAT));
+            return true;
+        }
+        user.show(ExitActions.of(policy.onHumanDeferred()).message().formatted(question
+                + "\nОтветить: core answer " + waiting.taskId() + " sent|retry|skip, затем core resume"));
+        return false;
     }
 
     private Optional<Outcome> callModel(TaskId taskId, TaskState state) {

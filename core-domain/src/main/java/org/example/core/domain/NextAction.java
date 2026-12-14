@@ -1,6 +1,9 @@
 package org.example.core.domain;
 
+import java.util.Optional;
+
 import org.example.core.domain.answer.ConfirmationAnswer;
+import org.example.core.domain.answer.HumanAnswer;
 import org.example.core.domain.exit.ExitReason;
 import org.example.core.domain.journal.JournalEntry;
 
@@ -9,6 +12,17 @@ public sealed interface NextAction {
 
     /** Есть {@code run_done}. */
     record Done() implements NextAction {
+    }
+
+    /** {@code waiting_human} без {@code human_answer}: узнать у человека исход отправки (AC-5). */
+    record WaitHuman(JournalEntry.WaitingHuman waiting) implements NextAction {
+    }
+
+    /**
+     * {@code call_begin} без {@code call_end}: исход неизвестен. {@code answer} — записанный ответ человека на
+     * {@code waiting_human} этого вызова.
+     */
+    record Recover(JournalEntry.CallBegin openCall, Optional<HumanAnswer> answer) implements NextAction {
     }
 
     /** {@code confirm_asked} без {@code confirm_answered}: показать записанное подтверждение снова (AC-14). */

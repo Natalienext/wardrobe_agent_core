@@ -96,7 +96,7 @@ Use case только координирует: журнал → `TaskState` →
 |---|---|---|
 | 1 | есть `run_done` | `Done` |
 | 2 | нет ни `turn_opened(main)`, ни `turn_open_failed(main)` | `OpenTurn` |
-| 3 | `call_begin` без `call_end` | `Recover(openCall)` |
+| 3 | `call_begin` без `call_end` | `Recover(openCall)`; проверяется **после** строки 6: пока ждём человека, вызов открыт (О-42) |
 | 4 | `confirm_asked` без `confirm_answered` | `AskConfirmAgain` (AC-14) |
 | 5 | `question_asked` без `user_reply` | `AskQuestionAgain` (AC-14) |
 | 6 | `waiting_human` без `human_answer` | `WaitHuman` |
@@ -244,7 +244,7 @@ Payload пишет `JournalCodec` (Jackson) из domain-record, без объе�
 | вызовов нет, текст пустой | ошибка подряд +1, следующий шаг |
 | `finish_reason` = `length` / `content_filter` / `error` (R-44, Пр-4) | вызовы не исполняются: каждый — `call_skipped(truncated)`, модели `CORE-MDL-003`; без вызовов — как пустой ответ; ошибка +1 |
 | имени нет в `lookupForModel` | `call_skipped(unknown_tool)`, `CORE-TOOL-001`, ошибка +1 (AC-10) |
-| `arguments` не JSON-объект или `ask_user` не по схеме | `call_skipped(invalid_args)`, `CORE-TOOL-002`, ошибка +1 |
+| `arguments` не JSON-объект или не по схеме инструмента (`ask_user` — своя схема; MCP-инструменты — `inputSchema` из `tools/list`: обязательные поля и типы `string`/`array`/`number`/`integer`/`boolean`/`object`, решение 34) | `call_skipped(invalid_args)` до `call_begin`, `CORE-TOOL-002`, ошибка +1 |
 | нет `usage` | адаптер бросает `CORE-MDL-002`, `model_response` не пишется, выход как при недоступной модели |
 
 `OpenAiModelAdapter`: `OpenAiChatModel` с `baseUrl` OpenRouter (R-79), `ChatResponse` → `ModelReply`; нет `usage` в смоук-тесте (research 7) — свой HTTP-клиент за тем же портом (решение 16).
@@ -295,7 +295,7 @@ Payload пишет `JournalCodec` (Jackson) из domain-record, без объе�
 | `IRREVERSIBLE`, `check: none` | — | `waiting_human` (AC-5) | — |
 | `IRREVERSIBLE` | `sent` | `call_end{ok, result: "interrupted; человек: дошло"}` | `human` |
 | `IRREVERSIBLE` | `skip` | `call_end{interrupted, result: "не отправлено по решению человека"}` | `human` |
-| `IRREVERSIBLE` | `retry` | повтор с тем же `message_id` | `human`, `retried: true` |
+| `IRREVERSIBLE` | `retry` | повтор с тем же `message_id`; действует один раз: если после `human_answer(retry)` есть `run_resumed` без `call_end`, ответа как бы нет — снова проверка, затем вопрос (решение 33) | `human`, `retried: true` |
 
   Повтор закрывается тем же `call_end`, без второго `call_begin`. Модель видит `interrupted` и ответ человека (AC-15).
 - `WaitHuman` (решение 25, AC-5): в терминале сразу вопрос «1 — дошло / 2 — отправить ещё раз / 3 — не отправлять»; `parseChat`: цифра → `human_answer{via: chat}`, цикл идёт дальше без `run_resumed`; иное — вопрос снова, таймаута нет. Enter или не терминал → `onHumanDeferred()` = `NEEDS_HUMAN`; запуск переходит к следующей задаче (решение 28), код 4 — если эта последняя.
@@ -488,7 +488,7 @@ Payload пишет `JournalCodec` (Jackson) из domain-record, без объе�
 | AC-12 | `Window` | I-8, I-9 |
 | AC-13 | `HttpMemoryAdapter`, `StepLoop`, `turn_open_failed` | I-7; `lateOpenTurnAtFinishWhenNeverOpened` |
 | AC-14 | `nextAction` строки 4–5 | `unansweredQuestionIsAskedAgain`, `unansweredConfirmationIsAskedAgain` |
-| AC-15 | `RecoverCall` + `ApplyHuman` | `humanSentLeadsToRunDone`, `humanRetrySendsWithSameMessageId`, `humanSkipDoesNotSend`; `KillMatrixIT` 6 |
+| AC-15 | `RecoverCall` + `ApplyHuman` | `humanSentLeadsToRunDone`, `humanRetrySendsWithSameMessageId`, `crashAfterHumanRetryIsCheckedNotResent`, `humanSkipDoesNotSend`; `KillMatrixIT` 6 |
 | AC-16 | `StartUseCase` шаг 2, `ux_task` | I-13 |
 | AC-17 | `ExitPolicy.onStep` | `textWithoutCallsFinishesWithDone` |
 | AC-18 | `TaskState.counters` | `userReplyResetsModelCallCount` |
@@ -520,7 +520,7 @@ Payload пишет `JournalCodec` (Jackson) из domain-record, без объе�
 | `CORE-MDL-002` | в ответе нет usage | `model reply without usage` |
 | `CORE-MDL-003` | `finish_reason` = `length`/`content_filter`/`error` | `reply cut: finish_reason <r>` |
 | `CORE-TOOL-001` | инструмента нет в реестре, скрыт или нет на сервере | `unknown tool <name>` |
-| `CORE-TOOL-002` | аргументы не JSON-объект или не по схеме `ask_user` | `invalid arguments for <name>: <detail>` |
+| `CORE-TOOL-002` | аргументы не JSON-объект или не по схеме инструмента (решение 34) | `invalid arguments for <name>: <detail>` |
 | `CORE-TOOL-003` | таймаут без ясного исхода после повтора | `tool <name> timed out, outcome unknown` |
 | `CORE-MEM-001` | Л8 недоступна или таймаут | `memory <op> failed: <reason>` |
 | `CORE-MEM-002` | неожиданный ответ Л8 | `memory <op>: unexpected <status> <code>` |

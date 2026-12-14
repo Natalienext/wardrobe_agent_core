@@ -38,18 +38,25 @@ public final class ExitPolicy {
     }
 
     /**
-     * На старте для задачи без {@code run_done}: ждёт человека без ответа → {@code Skip}; подъём при
+     * На старте для задачи без {@code run_done}: ждёт человека без ответа → {@code Finish(AUTO_CLOSED)}, если это
+     * {@code RUN} и напоминание уже было (AC-7), иначе {@code Skip}; подъём при
      * {@code resumeCount ≥ maxResumes} → {@code Finish(PARKED)} (AC-9); иначе {@code Resume(lift, after)}.
      */
     public StartDecision onStart(TaskState state, Mode mode) {
         if (state.waitingHuman().isPresent()) {
-            return new StartDecision.Skip();
+            return mode == Mode.RUN && state.reminderShown()
+                    ? new StartDecision.Finish(ExitReason.AUTO_CLOSED) : new StartDecision.Skip();
         }
         if (state.isLift() && state.resumeCount() >= limits.maxResumes()) {
             return new StartDecision.Finish(ExitReason.PARKED);
         }
         return new StartDecision.Resume(state.isLift(), state.lastIsCliHumanAnswer()
                 ? JournalEntry.ResumeAfter.HUMAN_ANSWER : JournalEntry.ResumeAfter.CRASH);
+    }
+
+    /** Исход отправки неизвестен, а человек не ответил: Enter или нет терминала (AC-5). */
+    public ExitReason onHumanDeferred() {
+        return ExitReason.NEEDS_HUMAN;
     }
 
     /** Перед вызовом модели: итог текстом (AC-17), затем ошибки подряд, токены, вызовы модели (AC-8). */

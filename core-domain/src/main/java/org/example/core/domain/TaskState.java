@@ -6,6 +6,7 @@ import java.util.Optional;
 import java.util.Set;
 
 import org.example.core.domain.answer.ConfirmationAnswer;
+import org.example.core.domain.answer.HumanAnswer;
 import org.example.core.domain.exit.ExitPolicy;
 import org.example.core.domain.exit.ExitReason;
 import org.example.core.domain.journal.JournalEntry;
@@ -17,6 +18,7 @@ import org.example.core.domain.journal.JournalEntry.ConfirmAnswered;
 import org.example.core.domain.journal.JournalEntry.HumanAnswered;
 import org.example.core.domain.journal.JournalEntry.ModelResponse;
 import org.example.core.domain.journal.JournalEntry.QuestionAsked;
+import org.example.core.domain.journal.JournalEntry.ReminderShown;
 import org.example.core.domain.journal.JournalEntry.RunDone;
 import org.example.core.domain.journal.JournalEntry.RunResumed;
 import org.example.core.domain.journal.JournalEntry.RunStopped;
@@ -49,6 +51,15 @@ public final class TaskState {
     public NextAction nextAction(ExitPolicy policy) {
         if (runDone().isPresent()) {
             return new NextAction.Done();
+        }
+        // Раньше строки 3: пока ждём человека, call_begin тоже открыт
+        Optional<WaitingHuman> waiting = waitingHuman();
+        if (waiting.isPresent()) {
+            return new NextAction.WaitHuman(waiting.get());
+        }
+        Optional<CallBegin> open = openCall();
+        if (open.isPresent()) {
+            return new NextAction.Recover(open.get(), humanAnswer(open.get().callNo()));
         }
         Optional<ConfirmAsked> unconfirmed = unansweredConfirm();
         if (unconfirmed.isPresent()) {
@@ -90,16 +101,40 @@ public final class TaskState {
         return (int) entries.stream().filter(RunResumed.class::isInstance).count();
     }
 
-    /** {@code waiting_human} без {@code human_answer} на тот же вызов после него. */
+    /** {@code waiting_human} без {@code human_answer} на тот же вызов после него; законченная задача не ждёт. */
     public Optional<WaitingHuman> waitingHuman() {
         int last = lastIndexOf(WaitingHuman.class);
-        if (last < 0) {
+        if (last < 0 || runDone().isPresent()) {
             return Optional.empty();
         }
         WaitingHuman waiting = (WaitingHuman) entries.get(last);
         boolean answered = entries.subList(last + 1, entries.size()).stream()
                 .anyMatch(entry -> entry instanceof HumanAnswered answer && answer.callNo() == waiting.callNo());
         return answered ? Optional.empty() : Optional.of(waiting);
+    }
+
+    /** После последнего {@code waiting_human} уже показано напоминание (решение 10). */
+    public boolean reminderShown() {
+        int waiting = lastIndexOf(WaitingHuman.class);
+        return waiting >= 0 && lastIndexOf(ReminderShown.class) > waiting;
+    }
+
+    /** {@code call_begin} без {@code call_end}; открытым может быть только последний. */
+    public Optional<CallBegin> openCall() {
+        int last = lastIndexOf(CallBegin.class);
+        if (last < 0) {
+            return Optional.empty();
+        }
+        boolean ended = entries.subList(last + 1, entries.size()).stream().anyMatch(CallEnd.class::isInstance);
+        return ended ? Optional.empty() : Optional.of((CallBegin) entries.get(last));
+    }
+
+    /** Ответ человека на последний {@code waiting_human} вызова. */
+    private Optional<HumanAnswer> humanAnswer(int callNo) {
+        return entries.subList(lastIndexOf(WaitingHuman.class) + 1, entries.size()).stream()
+                .filter(entry -> entry instanceof HumanAnswered answer && answer.callNo() == callNo)
+                .map(entry -> ((HumanAnswered) entry).answer())
+                .reduce((first, second) -> second);
     }
 
     /** Последняя запись — ответ человека через {@code core answer}: подъём после ответа, а не после падения. */
