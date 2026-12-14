@@ -15,6 +15,7 @@ import org.example.core.boundary.ext.AutoConfirmHook;
 import org.example.core.boundary.ext.BeforeCallHook;
 import org.example.core.boundary.ext.CoreEvent;
 import org.example.core.boundary.ext.UserConfirmHook;
+import org.example.core.boundary.fake.FakeMemory;
 import org.example.core.boundary.fake.FakeModel;
 import org.example.core.boundary.fake.FakeToolPort;
 import org.example.core.boundary.fake.InMemoryJournal;
@@ -56,17 +57,20 @@ class ExecuteCallTest {
 
     private final InMemoryJournal journal = new InMemoryJournal();
     private final FakeModel model = new FakeModel();
+    private final FakeMemory memory = new FakeMemory();
     private final FakeToolPort tools = new FakeToolPort();
     private final RecordingObserver observer = new RecordingObserver();
 
     private StepLoop loop(ScriptedUser user, BeforeCallHook hook, Limits limits) {
-        FinishTask finish = new FinishTask(journal, user, observer, CLOCK);
+        TurnOps turnOps = new TurnOps(journal, memory, observer, CLOCK);
+        FinishTask finish = new FinishTask(journal, user, turnOps, observer, CLOCK);
         RecoverCall recover = new RecoverCall(journal, tools, REGISTRY, new ClassRecoveryPolicy(),
                 observer, Duration.ofSeconds(20), CLOCK);
         ExecuteCall execute = new ExecuteCall(journal, tools, hook, recover, observer,
                 Duration.ofSeconds(20), CLOCK);
-        return new StepLoop(journal, model, user, REGISTRY, tools.listTools(), new ExitPolicy(limits),
-                new WindowBudget(100_000, 10_000), finish, execute, recover, observer, SystemPrompt.load(), CLOCK);
+        return new StepLoop(journal, model, memory, user, REGISTRY, tools.listTools(), new ExitPolicy(limits),
+                new WindowBudget(100_000, 10_000), finish, execute, recover, turnOps, observer,
+                SystemPrompt.load(), CLOCK);
     }
 
     private StepLoop loop(ScriptedUser user) {
@@ -104,6 +108,33 @@ class ExecuteCallTest {
         JournalEntry.CallBegin begin = journal.of(JournalEntry.CallBegin.class).getFirst();
         assertThat(begin.toolClass()).isEqualTo(ToolClass.WRITE_KEYED);
         assertThat(begin.arguments()).containsEntry("idempotency_key", "t-42:1").containsEntry("description", "тренч");
+    }
+
+    @Test
+    void missingOrMistypedArgumentIsSkippedAsInvalid() {
+        received();
+        tools.listed.add(new ToolSchema("wardrobe_add_item", "", Map.of("type", "object", "properties", Map.of(
+                "idempotency_key", Map.of("type", "string"), "description", Map.of("type", "string"),
+                "colors", Map.of("type", "array", "items", Map.of("type", "string"))),
+                "required", List.of("idempotency_key", "description", "colors"))));
+        model.thenCalls(call("c1", "wardrobe_add_item", Map.of("description", "тренч")))
+                .thenCalls(call("c2", "wardrobe_add_item", Map.of("description", "тренч", "colors", "BEIGE")))
+                .thenCalls(addItem()).thenText("Добавила");
+        ScriptedUser user = new ScriptedUser("1");
+
+        loop(user).run(TASK);
+
+        assertThat(journal.of(JournalEntry.CallSkipped.class)).extracting(JournalEntry.CallSkipped::reason)
+                .containsExactly(SkipReason.INVALID_ARGS, SkipReason.INVALID_ARGS);
+        assertThat(journal.of(JournalEntry.CallSkipped.class)).extracting(JournalEntry.CallSkipped::text)
+                .containsExactly(
+                        "{\"error_code\":\"CORE-TOOL-002\",\"error\":\"invalid arguments for wardrobe_add_item: "
+                                + "colors is required\"}",
+                        "{\"error_code\":\"CORE-TOOL-002\",\"error\":\"invalid arguments for wardrobe_add_item: "
+                                + "colors must be array\"}");
+        assertThat(user.asked).hasSize(1);
+        assertThat(journal.of(JournalEntry.CallBegin.class)).hasSize(1);
+        assertThat(tools.invocations).hasSize(1);
     }
 
     @Test

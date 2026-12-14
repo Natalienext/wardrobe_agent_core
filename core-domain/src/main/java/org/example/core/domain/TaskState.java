@@ -1,7 +1,10 @@
 package org.example.core.domain;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 
@@ -22,8 +25,14 @@ import org.example.core.domain.journal.JournalEntry.ReminderShown;
 import org.example.core.domain.journal.JournalEntry.RunDone;
 import org.example.core.domain.journal.JournalEntry.RunResumed;
 import org.example.core.domain.journal.JournalEntry.RunStopped;
-import org.example.core.domain.journal.JournalEntry.WaitingHuman;
+import org.example.core.domain.journal.JournalEntry.TaskReceived;
+import org.example.core.domain.journal.JournalEntry.TurnClosed;
+import org.example.core.domain.journal.JournalEntry.TurnKind;
+import org.example.core.domain.journal.JournalEntry.TurnOpenFailed;
+import org.example.core.domain.journal.JournalEntry.TurnOpened;
 import org.example.core.domain.journal.JournalEntry.UserReply;
+import org.example.core.domain.journal.JournalEntry.WaitingHuman;
+import org.example.core.domain.memory.TurnOp;
 
 /** Состояние задачи — свёртка её записей журнала. Порядок записей проверяется, иначе {@code CORE-JRN-003}. */
 public final class TaskState {
@@ -31,6 +40,10 @@ public final class TaskState {
     /** Счётчики решения 11, вычисленные из журнала. */
     public record Counters(int modelCalls, long tokens, int errorsInRow) {
     }
+
+    /** Предел текста хода в Л8 ({@code Turn.MAX_TEXT}). */
+    private static final int MAX_TURN_TEXT = 20_000;
+    private static final int RECALL_RESULT = 500;
 
     private final List<JournalEntry> entries;
 
@@ -51,6 +64,9 @@ public final class TaskState {
     public NextAction nextAction(ExitPolicy policy) {
         if (runDone().isPresent()) {
             return new NextAction.Done();
+        }
+        if (!has(TurnKind.MAIN, TurnOpened.class) && !has(TurnKind.MAIN, TurnOpenFailed.class)) {
+            return new NextAction.OpenTurn(taskText());
         }
         // Раньше строки 3: пока ждём человека, call_begin тоже открыт
         Optional<WaitingHuman> waiting = waitingHuman();
@@ -92,7 +108,7 @@ public final class TaskState {
         if (runDone().isPresent() || entries.isEmpty()) {
             return false;
         }
-        JournalEntry last = entries.getLast();
+        JournalEntry last = lastStep();
         return !(last instanceof QuestionAsked || last instanceof ConfirmAsked || last instanceof RunStopped);
     }
 
@@ -129,18 +145,149 @@ public final class TaskState {
         return ended ? Optional.empty() : Optional.of((CallBegin) entries.get(last));
     }
 
-    /** Ответ человека на последний {@code waiting_human} вызова. */
+    /**
+     * Ответ человека на последний {@code waiting_human} вызова. {@code retry} действует один раз (решение 33): после
+     * него было падение ({@code run_resumed{crash}}), а вызов ещё открыт — ответа как бы нет. {@code run_resumed} с
+     * {@code human_answer} — подъём, который этот ответ и исполняет.
+     */
     private Optional<HumanAnswer> humanAnswer(int callNo) {
-        return entries.subList(lastIndexOf(WaitingHuman.class) + 1, entries.size()).stream()
-                .filter(entry -> entry instanceof HumanAnswered answer && answer.callNo() == callNo)
-                .map(entry -> ((HumanAnswered) entry).answer())
-                .reduce((first, second) -> second);
+        Optional<HumanAnswer> answer = Optional.empty();
+        for (JournalEntry entry : entries.subList(lastIndexOf(WaitingHuman.class) + 1, entries.size())) {
+            if (entry instanceof HumanAnswered answered && answered.callNo() == callNo) {
+                answer = Optional.of(answered.answer());
+            } else if (entry instanceof RunResumed resumed && resumed.after() == JournalEntry.ResumeAfter.CRASH) {
+                answer = answer.filter(given -> given != HumanAnswer.RETRY);
+            }
+        }
+        return answer;
     }
 
     /** Последняя запись — ответ человека через {@code core answer}: подъём после ответа, а не после падения. */
     public boolean lastIsCliHumanAnswer() {
-        return !entries.isEmpty() && entries.getLast() instanceof HumanAnswered answer
+        return !entries.isEmpty() && lastStep() instanceof HumanAnswered answer
                 && answer.via() == JournalEntry.Via.CLI;
+    }
+
+    /**
+     * Последняя запись о самой задаче. Записи {@code turn_*} не в счёт: ход ждущей или остановленной задачи закрывает
+     * другая задача ({@code TurnGuard}), и состояние этой от того не меняется.
+     */
+    private JournalEntry lastStep() {
+        return entries.reversed().stream().filter(entry -> !isTurnEntry(entry)).findFirst()
+                .orElse(entries.getLast());
+    }
+
+    private static boolean isTurnEntry(JournalEntry entry) {
+        return entry instanceof TurnOpened || entry instanceof TurnOpenFailed || entry instanceof TurnClosed;
+    }
+
+    /** Текст задачи — {@code task_received.text}. */
+    public String taskText() {
+        return entries.stream().filter(TaskReceived.class::isInstance).map(TaskReceived.class::cast).findFirst()
+                .orElseThrow().text();
+    }
+
+    /** Запрос recall (раздел 4): текст задачи и начало последнего результата инструмента или {@code ask_user}. */
+    public String recallQuery() {
+        for (JournalEntry entry : entries.reversed()) {
+            if (entry instanceof CallEnd end) {
+                return taskText() + "\n" + head(end.result(), RECALL_RESULT);
+            }
+            if (entry instanceof UserReply reply) {
+                return taskText() + "\n" + head(reply.option() != null ? reply.option() : reply.text(), RECALL_RESULT);
+            }
+        }
+        return taskText();
+    }
+
+    /**
+     * Свободный текст реплик пользователя (решение 13): {@code user_reply} без варианта и правки подтверждений, последние
+     * 20 000 символов. Цифры — не реплики; пусто — хода с репликами нет.
+     */
+    public Optional<String> repliesText() {
+        List<String> replies = new ArrayList<>();
+        for (JournalEntry entry : entries) {
+            if (entry instanceof UserReply reply && reply.option() == null) {
+                replies.add(reply.text());
+            } else if (entry instanceof ConfirmAnswered answered
+                    && answered.answer() instanceof ConfirmationAnswer.Edit edit) {
+                replies.add(edit.text());
+            }
+        }
+        return replies.isEmpty() ? Optional.empty() : Optional.of(tail(String.join("\n", replies), MAX_TURN_TEXT));
+    }
+
+    /** Что осталось сделать с ходами памяти законченной задачи, по порядку (К-2); без {@code run_done} — ничего. */
+    public List<TurnOp> turnOps() {
+        if (runDone().isEmpty()) {
+            return List.of();
+        }
+        List<TurnOp> ops = new ArrayList<>();
+        boolean lateFailed = entries.stream().anyMatch(entry -> entry instanceof TurnOpenFailed failed
+                && failed.kind() == TurnKind.MAIN && failed.late());
+        if (!has(TurnKind.MAIN, TurnOpened.class) && !lateFailed) {
+            ops.add(new TurnOp.LateOpenMain(taskText()));
+        }
+        if (openTurns().contains(TurnKind.MAIN)) {
+            ops.add(new TurnOp.CloseMain(turnCloseText(TurnKind.MAIN)));
+        }
+        if (!has(TurnKind.REPLIES, TurnOpened.class)) {
+            repliesText().ifPresent(text -> ops.add(new TurnOp.OpenReplies(text)));
+        }
+        if (openTurns().contains(TurnKind.REPLIES)) {
+            ops.add(new TurnOp.CloseReplies(turnCloseText(TurnKind.REPLIES)));
+        }
+        return List.copyOf(ops);
+    }
+
+    /** Ходы с {@code turn_opened} без {@code turn_closed}. */
+    public List<TurnKind> openTurns() {
+        return Arrays.stream(TurnKind.values())
+                .filter(kind -> has(kind, TurnOpened.class) && !has(kind, TurnClosed.class)).toList();
+    }
+
+    /** Почему ход незаконченной задачи закрывают раньше её конца; у законченной — пусто. */
+    public Optional<String> unfinishedNote() {
+        if (runDone().isPresent()) {
+            return Optional.empty();
+        }
+        return Optional.of(waitingHuman().isPresent() ? "waiting_human" : "interrupted");
+    }
+
+    /** Текст ответа агента при закрытии хода: итог задачи или пометка, почему его нет (решение 14). */
+    public String turnCloseText(TurnKind kind) {
+        String reason = unfinishedNote()
+                .orElseGet(() -> runDone().orElseThrow().reason().name().toLowerCase(Locale.ROOT));
+        return switch (kind) {
+            case MAIN -> runDone().filter(done -> done.reason() == ExitReason.DONE)
+                    .map(done -> head(done.finalText(), MAX_TURN_TEXT)).orElse("задача не завершена: " + reason);
+            case REPLIES -> "задача: " + reason;
+        };
+    }
+
+    private boolean has(TurnKind kind, Class<? extends JournalEntry> type) {
+        return entries.stream().filter(type::isInstance).anyMatch(entry -> switch (entry) {
+            case TurnOpened opened -> opened.kind() == kind;
+            case TurnOpenFailed failed -> failed.kind() == kind;
+            case TurnClosed closed -> closed.kind() == kind;
+            default -> false;
+        });
+    }
+
+    /** Начало текста; пара суррогатов не разрывается: иначе текст не записать в UTF-8. */
+    private static String head(String text, int max) {
+        if (text.length() <= max) {
+            return text;
+        }
+        return text.substring(0, Character.isHighSurrogate(text.charAt(max - 1)) ? max - 1 : max);
+    }
+
+    private static String tail(String text, int max) {
+        if (text.length() <= max) {
+            return text;
+        }
+        int from = text.length() - max;
+        return text.substring(Character.isLowSurrogate(text.charAt(from)) ? from + 1 : from);
     }
 
     public Optional<RunDone> runDone() {
@@ -277,8 +424,7 @@ public final class TaskState {
         for (int i = 0; i < entries.size(); i++) {
             JournalEntry entry = entries.get(i);
             int seq = i + 1;
-            if (done && !(entry instanceof JournalEntry.TurnOpened || entry instanceof JournalEntry.TurnOpenFailed
-                    || entry instanceof JournalEntry.TurnClosed)) {
+            if (done && !isTurnEntry(entry)) {
                 throw broken(seq, "entry after run_done");
             }
             switch (entry) {

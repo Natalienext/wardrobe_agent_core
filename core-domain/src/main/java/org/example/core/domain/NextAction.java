@@ -14,13 +14,17 @@ public sealed interface NextAction {
     record Done() implements NextAction {
     }
 
+    /** Нет ни {@code turn_opened(main)}, ни {@code turn_open_failed(main)}: открыть ход памяти с текстом задачи. */
+    record OpenTurn(String userText) implements NextAction {
+    }
+
     /** {@code waiting_human} без {@code human_answer}: узнать у человека исход отправки (AC-5). */
     record WaitHuman(JournalEntry.WaitingHuman waiting) implements NextAction {
     }
 
     /**
      * {@code call_begin} без {@code call_end}: исход неизвестен. {@code answer} — записанный ответ человека на
-     * {@code waiting_human} этого вызова.
+     * {@code waiting_human} этого вызова; {@code retry} после падения пуст (решение 33).
      */
     record Recover(JournalEntry.CallBegin openCall, Optional<HumanAnswer> answer) implements NextAction {
     }

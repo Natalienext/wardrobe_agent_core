@@ -32,6 +32,11 @@ public final class Fixtures {
         return new JournalEntry.TaskReceived(TASK, NOW, "добавь бежевый тренч", "cli:run", "u1", "core-t-42");
     }
 
+    /** Ход памяти задачи открыт: дальше {@code nextAction} решает по остальным записям. */
+    public static JournalEntry.TurnOpened opened() {
+        return new JournalEntry.TurnOpened(TASK, NOW, JournalEntry.TurnKind.MAIN, "j:t-42", "t-001", false, false);
+    }
+
     public static ToolCall call(String id, String name) {
         return new ToolCall(id, name, "{}", Map.of());
     }

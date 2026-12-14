@@ -19,9 +19,9 @@ import org.example.core.domain.exit.ExitReason;
 import org.example.core.domain.journal.JournalEntry;
 
 /**
- * Старт и подъём (раздел 6 design): {@code core run} и {@code core resume}. Шаги 2, 4, 5, 6: проверка новой задачи,
- * незаконченные задачи в порядке {@code task_received} через {@code ExitPolicy.onStart}, новая задача, напоминания
- * ждущим задачам. Код выхода запуска — по последней задаче, которая шла в этом запуске (решение 28).
+ * Старт и подъём (раздел 6 design): {@code core run} и {@code core resume}. Шаги 2–6: проверка новой задачи,
+ * недоделанные ходы памяти законченных задач, незаконченные задачи в порядке {@code task_received} через
+ * {@code ExitPolicy.onStart}, новая задача, напоминания ждущим задачам. Код выхода запуска — по последней задаче, которая шла в этом запуске (решение 28).
  */
 public class StartUseCase {
 
@@ -53,16 +53,18 @@ public class StartUseCase {
     private final JournalPort journal;
     private final StepLoop loop;
     private final FinishTask finishTask;
+    private final TurnOps turnOps;
     private final ExitPolicy policy;
     private final UserPort user;
     private final String userId;
     private final Clock clock;
 
-    public StartUseCase(JournalPort journal, StepLoop loop, FinishTask finishTask, ExitPolicy policy, UserPort user,
-            String userId, Clock clock) {
+    public StartUseCase(JournalPort journal, StepLoop loop, FinishTask finishTask, TurnOps turnOps, ExitPolicy policy,
+            UserPort user, String userId, Clock clock) {
         this.journal = journal;
         this.loop = loop;
         this.finishTask = finishTask;
+        this.turnOps = turnOps;
         this.policy = policy;
         this.user = user;
         this.userId = userId;
@@ -78,6 +80,7 @@ public class StartUseCase {
         if (!existing.isEmpty()) {
             throw new CoreException("CORE-CLI-001", "task " + taskId + " already exists (" + status(existing) + ")");
         }
+        finishTurns();
         List<TaskRun> runs = resumeUnfinished(Mode.RUN);
         journal.append(received);
         runs.add(new TaskRun(taskId, loop.run(taskId)));
@@ -105,9 +108,15 @@ public class StartUseCase {
         }
     }
 
-    /** {@code core resume}: только незаконченные задачи. */
+    /** {@code core resume}: без новой задачи. */
     public Result resume() {
+        finishTurns();
         return new Result(resumeUnfinished(Mode.RESUME));
+    }
+
+    /** Шаг 3: ходы памяти законченных задач, не закрытые из-за падения или отказа Л8 (решения 13, 14, 24). */
+    private void finishTurns() {
+        journal.taskIds().forEach(turnOps::run);
     }
 
     private List<TaskRun> resumeUnfinished(Mode mode) {

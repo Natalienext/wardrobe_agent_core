@@ -5,6 +5,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
+
+import org.example.core.domain.CoreException;
 
 /**
  * Реестр инструментов: записи из файла плюс {@code ask_user} ({@code DIALOG}), который добавляется в коде. Проверка
@@ -42,6 +46,17 @@ public final class ToolRegistry {
     /** Запись для вызова от модели: пусто для имени вне реестра и для {@code visible=false} (П-3, AC-10). */
     public Optional<ToolSpec> lookupForModel(String name) {
         return Optional.ofNullable(specs.get(name)).filter(ToolSpec::visible);
+    }
+
+    /** Сверка с {@code tools/list}: у каждой записи из файла есть инструмент сервера, иначе {@code CORE-REG-002}. */
+    public void requireListed(List<ToolSchema> listed) {
+        Set<String> names = listed.stream().map(ToolSchema::name).collect(Collectors.toSet());
+        for (ToolSpec spec : specs.values()) {
+            if (spec.cls() != ToolClass.DIALOG && !names.contains(spec.name())) {
+                throw new CoreException("CORE-REG-002",
+                        "registry: " + spec.name() + " not provided by MCP server");
+            }
+        }
     }
 
     /**

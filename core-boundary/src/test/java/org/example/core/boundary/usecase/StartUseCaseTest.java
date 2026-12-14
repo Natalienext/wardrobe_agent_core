@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import org.example.core.boundary.ext.UserConfirmHook;
+import org.example.core.boundary.fake.FakeMemory;
 import org.example.core.boundary.fake.FakeModel;
 import org.example.core.boundary.fake.FakeToolPort;
 import org.example.core.boundary.fake.InMemoryJournal;
@@ -49,19 +50,22 @@ class StartUseCaseTest {
 
     private final InMemoryJournal journal = new InMemoryJournal();
     private final FakeModel model = new FakeModel();
+    private final FakeMemory memory = new FakeMemory();
     private final FakeToolPort tools = new FakeToolPort();
     private final RecordingObserver observer = new RecordingObserver();
 
     private StartUseCase start(ScriptedUser user, Limits limits) {
         ExitPolicy policy = new ExitPolicy(limits);
-        FinishTask finish = new FinishTask(journal, user, observer, CLOCK);
+        TurnOps turnOps = new TurnOps(journal, memory, observer, CLOCK);
+        FinishTask finish = new FinishTask(journal, user, turnOps, observer, CLOCK);
         RecoverCall recover = new RecoverCall(journal, tools, REGISTRY, new ClassRecoveryPolicy(),
                 observer, Duration.ofSeconds(20), CLOCK);
         ExecuteCall execute = new ExecuteCall(journal, tools, new UserConfirmHook(user), recover, observer,
                 Duration.ofSeconds(20), CLOCK);
-        StepLoop loop = new StepLoop(journal, model, user, REGISTRY, tools.listTools(), policy,
-                new WindowBudget(100_000, 10_000), finish, execute, recover, observer, SystemPrompt.load(), CLOCK);
-        return new StartUseCase(journal, loop, finish, policy, user, "u1", CLOCK);
+        StepLoop loop = new StepLoop(journal, model, memory, user, REGISTRY, tools.listTools(), policy,
+                new WindowBudget(100_000, 10_000), finish, execute, recover, turnOps, observer,
+                SystemPrompt.load(), CLOCK);
+        return new StartUseCase(journal, loop, finish, turnOps, policy, user, "u1", CLOCK);
     }
 
     private StartUseCase start(ScriptedUser user) {

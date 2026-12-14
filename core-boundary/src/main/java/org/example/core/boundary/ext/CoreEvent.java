@@ -16,6 +16,10 @@ public sealed interface CoreEvent {
     record ToolCalled(TaskId taskId, int callNo, String tool, CallStatus status) implements CoreEvent {
     }
 
+    /** Память не ответила или ход потерян; задача идёт дальше (AC-13). {@code op} — {@code recall}, {@code open_turn}… */
+    record MemoryFailed(TaskId taskId, String op, String code, String reason, long elapsedMs) implements CoreEvent {
+    }
+
     /** Исход необратимого вызова неизвестен: записан {@code waiting_human}. */
     record WaitingHuman(TaskId taskId, int callNo) implements CoreEvent {
     }

@@ -9,6 +9,7 @@ import java.util.Optional;
 import org.example.core.boundary.ext.CoreEvent;
 import org.example.core.boundary.ext.CoreObserver;
 import org.example.core.boundary.port.JournalPort;
+import org.example.core.boundary.port.MemoryPort;
 import org.example.core.boundary.port.ModelPort;
 import org.example.core.boundary.port.ModelRequest;
 import org.example.core.boundary.port.UserPort;
@@ -25,6 +26,8 @@ import org.example.core.domain.exit.ExitPolicy;
 import org.example.core.domain.exit.ExitReason;
 import org.example.core.domain.journal.JournalEntry;
 import org.example.core.domain.journal.JournalEntry.SkipReason;
+import org.example.core.domain.memory.Recall;
+import org.example.core.domain.tool.ArgumentsCheck;
 import org.example.core.domain.tool.ToolClass;
 import org.example.core.domain.tool.ToolRegistry;
 import org.example.core.domain.tool.ToolSpec;
@@ -53,6 +56,7 @@ public class StepLoop {
 
     private final JournalPort journal;
     private final ModelPort model;
+    private final MemoryPort memory;
     private final UserPort user;
     private final ToolRegistry registry;
     private final List<ToolSchema> modelTools;
@@ -61,17 +65,19 @@ public class StepLoop {
     private final FinishTask finishTask;
     private final ExecuteCall executeCall;
     private final RecoverCall recoverCall;
+    private final TurnOps turnOps;
     private final CoreObserver observer;
     private final SystemPrompt prompt;
     private final Clock clock;
 
     /** {@code listedTools} — ответ {@code tools/list} сервера; модель видит его пересечение с реестром. */
-    public StepLoop(JournalPort journal, ModelPort model, UserPort user, ToolRegistry registry,
+    public StepLoop(JournalPort journal, ModelPort model, MemoryPort memory, UserPort user, ToolRegistry registry,
             List<ToolSchema> listedTools, ExitPolicy policy, WindowBudget budget, FinishTask finishTask,
-            ExecuteCall executeCall, RecoverCall recoverCall, CoreObserver observer, SystemPrompt prompt,
-            Clock clock) {
+            ExecuteCall executeCall, RecoverCall recoverCall, TurnOps turnOps, CoreObserver observer,
+            SystemPrompt prompt, Clock clock) {
         this.journal = journal;
         this.model = model;
+        this.memory = memory;
         this.user = user;
         this.registry = registry;
         this.modelTools = registry.forModel(listedTools);
@@ -80,6 +86,7 @@ public class StepLoop {
         this.finishTask = finishTask;
         this.executeCall = executeCall;
         this.recoverCall = recoverCall;
+        this.turnOps = turnOps;
         this.observer = observer;
         this.prompt = prompt;
         this.clock = clock;
@@ -96,6 +103,7 @@ public class StepLoop {
                     finishTask.finish(state, finish.reason());
                     return new Outcome.Finished(finish.reason());
                 }
+                case NextAction.OpenTurn open -> turnOps.openMain(taskId, open.userText(), false);
                 case NextAction.CallModel callModel -> {
                     Optional<Outcome> stopped = callModel(taskId, state);
                     if (stopped.isPresent()) {
@@ -141,8 +149,8 @@ public class StepLoop {
         int step = (int) state.entries().stream().filter(JournalEntry.ModelResponse.class::isInstance).count() + 1;
         ModelReply reply;
         try {
-            Window window = Window.assemble(prompt, taskText(state), HistoryItem.of(state.entries()),
-                    MemoryText.none(), budget);
+            Window window = Window.assemble(prompt, state.taskText(), HistoryItem.of(state.entries()),
+                    recall(taskId, state), budget);
             reply = model.complete(new ModelRequest(window, modelTools));
         } catch (CoreException e) {
             if (!"CORE-MDL-001".equals(e.code()) && !"CORE-MDL-002".equals(e.code())) {
@@ -158,9 +166,17 @@ public class StepLoop {
         return Optional.empty();
     }
 
-    private static String taskText(TaskState state) {
-        return state.entries().stream().filter(JournalEntry.TaskReceived.class::isInstance)
-                .map(JournalEntry.TaskReceived.class::cast).findFirst().orElseThrow().text();
+    /** Факты на один шаг; отказ памяти — событие, и модель зовётся без неё (AC-13). */
+    private MemoryText recall(TaskId taskId, TaskState state) {
+        long started = clock.millis();
+        return switch (memory.recall(state.recallQuery())) {
+            case Recall.Ok ok -> MemoryText.of(ok.text());
+            case Recall.Failed failed -> {
+                Observers.notify(observer, new CoreEvent.MemoryFailed(taskId, "recall", failed.code(),
+                        failed.reason(), clock.millis() - started));
+                yield MemoryText.none();
+            }
+        };
     }
 
     private void handleCall(TaskId taskId, TaskState state, ToolCall call, boolean confirmed) {
@@ -182,6 +198,12 @@ public class StepLoop {
         }
         if (spec.get().cls() == ToolClass.DIALOG) {
             askUser(taskId, call);
+            return;
+        }
+        Optional<String> mismatch = modelTools.stream().filter(schema -> schema.name().equals(call.name()))
+                .findFirst().flatMap(schema -> ArgumentsCheck.mismatch(schema, call.arguments()));
+        if (mismatch.isPresent()) {
+            skip(taskId, call, SkipReason.INVALID_ARGS, invalidArgs(call, mismatch.get()));
             return;
         }
         executeCall.execute(taskId, state, call, spec.get(), confirmed);

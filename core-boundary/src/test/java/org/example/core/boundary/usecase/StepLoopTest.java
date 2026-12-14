@@ -13,6 +13,7 @@ import java.util.Map;
 
 import org.example.core.boundary.ext.CoreEvent;
 import org.example.core.boundary.ext.UserConfirmHook;
+import org.example.core.boundary.fake.FakeMemory;
 import org.example.core.boundary.fake.FakeModel;
 import org.example.core.boundary.fake.FakeToolPort;
 import org.example.core.boundary.fake.InMemoryJournal;
@@ -44,6 +45,7 @@ class StepLoopTest {
 
     private final InMemoryJournal journal = new InMemoryJournal();
     private final FakeModel model = new FakeModel();
+    private final FakeMemory memory = new FakeMemory();
     private final RecordingObserver observer = new RecordingObserver();
 
     private StepLoop loop(ScriptedUser user, Limits limits) {
@@ -51,13 +53,15 @@ class StepLoopTest {
     }
 
     private StepLoop loop(ScriptedUser user, Limits limits, RecordingObserver observer) {
-        FinishTask finish = new FinishTask(journal, user, observer, CLOCK);
+        TurnOps turnOps = new TurnOps(journal, memory, observer, CLOCK);
+        FinishTask finish = new FinishTask(journal, user, turnOps, observer, CLOCK);
         RecoverCall recover = new RecoverCall(journal, new FakeToolPort(), new ToolRegistry(List.of()),
                 new ClassRecoveryPolicy(), observer, Duration.ofSeconds(20), CLOCK);
         ExecuteCall execute = new ExecuteCall(journal, new FakeToolPort(), new UserConfirmHook(user), recover, observer,
                 Duration.ofSeconds(20), CLOCK);
-        return new StepLoop(journal, model, user, new ToolRegistry(List.of()), List.of(), new ExitPolicy(limits),
-                new WindowBudget(100_000, 10_000), finish, execute, recover, observer, SystemPrompt.load(), CLOCK);
+        return new StepLoop(journal, model, memory, user, new ToolRegistry(List.of()), List.of(), new ExitPolicy(limits),
+                new WindowBudget(100_000, 10_000), finish, execute, recover, turnOps, observer,
+                SystemPrompt.load(), CLOCK);
     }
 
     private static Limits limits() {

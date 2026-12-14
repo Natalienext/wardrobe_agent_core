@@ -1,0 +1,9 @@
+{
+  "tools": [
+    {"name": "wardrobe_search", "class": "READ", "confirm": false, "visible": true},
+    {"name": "wardrobe_get_item", "class": "READ", "confirm": false, "visible": true},
+    {"name": "wardrobe_add_item", "class": "WRITE_KEYED", "confirm": true, "keyParam": "idempotency_key", "visible": true},
+    {"name": "outfit_send", "class": "IRREVERSIBLE", "check": "none", "confirm": true, "keyParam": "message_id", "visible": true},
+    {"name": "outfit_send_check", "class": "CHECK", "confirm": false, "visible": false}
+  ]
+}

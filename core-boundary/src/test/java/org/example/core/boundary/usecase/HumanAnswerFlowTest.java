@@ -1,6 +1,7 @@
 package org.example.core.boundary.usecase;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.example.core.boundary.fake.FakeModel.call;
 import static org.example.core.boundary.usecase.SendFixture.NOW;
 import static org.example.core.boundary.usecase.SendFixture.OLD;
@@ -8,6 +9,7 @@ import static org.example.core.boundary.usecase.SendFixture.OLD;
 import java.util.List;
 import java.util.Map;
 
+import org.example.core.boundary.fake.FakeToolPort.Invocation;
 import org.example.core.boundary.fake.ScriptedUser;
 import org.example.core.boundary.port.ToolOutcome;
 import org.example.core.domain.answer.HumanAnswer;
@@ -129,6 +131,49 @@ class HumanAnswerFlowTest {
         assertThat(end.decidedBy()).isEqualTo(DecidedBy.HUMAN);
         assertThat(end.retried()).isTrue();
         assertThat(core.only(JournalEntry.RunDone.class).reason()).isEqualTo(ExitReason.DONE);
+    }
+
+    /** Подъём после ответа {@code retry}: ядро падает после повторной отправки, до {@code call_end}. */
+    private static void crashInsideHumanRetry(SendFixture core) {
+        core.waiting();
+        core.answers().answer("t-41", "retry");
+        core.tools.afterEffect = () -> {
+            core.tools.afterEffect = () -> {
+            };
+            throw new IllegalStateException("kill -9");
+        };
+        assertThatThrownBy(() -> core.start(new ScriptedUser(false)).resume()).hasMessage("kill -9");
+        assertThat(core.tools.invocations).containsExactly(SendFixture.resend());
+        assertThat(core.journal.of(JournalEntry.CallEnd.class)).isEmpty();
+    }
+
+    @Test
+    void crashAfterHumanRetryIsCheckedNotResent() {
+        SendFixture core = new SendFixture("outfit_send_check");
+        crashInsideHumanRetry(core);
+        core.tools.then(new ToolOutcome.Ok("{\"message_id\":\"t-41:1\",\"status\":\"sent\",\"attempts\":1}"));
+        core.model.thenText("Отправлено");
+
+        core.start(new ScriptedUser(false)).resume();
+
+        assertThat(core.tools.invocations).extracting(Invocation::tool)
+                .containsExactly("outfit_send", "outfit_send_check");
+        assertThat(core.only(JournalEntry.CallEnd.class).decidedBy()).isEqualTo(DecidedBy.CHECK);
+        assertThat(core.only(JournalEntry.RunDone.class).reason()).isEqualTo(ExitReason.DONE);
+    }
+
+    @Test
+    void crashAfterHumanRetryWithoutClearOutcomeAsksAgain() {
+        crashInsideHumanRetry(core);
+        core.model.thenText("Отправлено");
+        ScriptedUser user = new ScriptedUser("1");
+
+        core.start(user).resume();
+
+        assertThat(user.asked).hasSize(1);
+        assertThat(core.tools.invocations).containsExactly(SendFixture.resend());
+        assertThat(core.journal.of(JournalEntry.WaitingHuman.class)).hasSize(2);
+        assertThat(core.only(JournalEntry.CallEnd.class).result()).isEqualTo("interrupted; человек: дошло");
     }
 
     @Test

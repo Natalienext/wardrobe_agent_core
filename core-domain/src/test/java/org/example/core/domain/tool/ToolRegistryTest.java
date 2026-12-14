@@ -95,6 +95,18 @@ class ToolRegistryTest {
     }
 
     @Test
+    void registeredToolMissingOnServerIsReg002() {
+        ToolRegistry registry = new ToolRegistry(List.of(send("outfit_send_check"), hiddenCheck()));
+        ToolSchema listedSend = new ToolSchema("outfit_send", "", Map.of());
+        ToolSchema listedCheck = new ToolSchema("outfit_send_check", "", Map.of());
+
+        registry.requireListed(List.of(listedSend, listedCheck, new ToolSchema("wardrobe_delete", "", Map.of())));
+        assertCode("CORE-REG-002", () -> registry.requireListed(List.of(listedSend)));
+        assertThatThrownBy(() -> registry.requireListed(List.of(listedSend)))
+                .hasMessage("registry: outfit_send_check not provided by MCP server");
+    }
+
+    @Test
     void askUserIsBuiltIn() {
         ToolRegistry registry = new ToolRegistry(List.of());
 

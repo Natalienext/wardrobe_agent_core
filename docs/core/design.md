@@ -244,7 +244,7 @@ Payload пишет `JournalCodec` (Jackson) из domain-record, без объе�
 | вызовов нет, текст пустой | ошибка подряд +1, следующий шаг |
 | `finish_reason` = `length` / `content_filter` / `error` (R-44, Пр-4) | вызовы не исполняются: каждый — `call_skipped(truncated)`, модели `CORE-MDL-003`; без вызовов — как пустой ответ; ошибка +1 |
 | имени нет в `lookupForModel` | `call_skipped(unknown_tool)`, `CORE-TOOL-001`, ошибка +1 (AC-10) |
-| `arguments` не JSON-объект или не по схеме инструмента (`ask_user` — своя схема; MCP-инструменты — `inputSchema` из `tools/list`: обязательные поля и типы `string`/`array`/`number`/`integer`/`boolean`/`object`, решение 34) | `call_skipped(invalid_args)` до `call_begin`, `CORE-TOOL-002`, ошибка +1 |
+| `arguments` не JSON-объект или не по схеме инструмента (`ask_user` — своя схема; MCP-инструменты — `inputSchema` из `tools/list`: обязательные поля, типы `string`/`array`/`number`/`integer`/`boolean`/`object` и `enum` (с элементами массива), решения 34, 35; ошибка модели — со списком допустимых значений) | `call_skipped(invalid_args)` до `call_begin`, `CORE-TOOL-002`, ошибка +1 |
 | нет `usage` | адаптер бросает `CORE-MDL-002`, `model_response` не пишется, выход как при недоступной модели |
 
 `OpenAiModelAdapter`: `OpenAiChatModel` с `baseUrl` OpenRouter (R-79), `ChatResponse` → `ModelReply`; нет `usage` в смоук-тесте (research 7) — свой HTTP-клиент за тем же портом (решение 16).
@@ -295,7 +295,7 @@ Payload пишет `JournalCodec` (Jackson) из domain-record, без объе�
 | `IRREVERSIBLE`, `check: none` | — | `waiting_human` (AC-5) | — |
 | `IRREVERSIBLE` | `sent` | `call_end{ok, result: "interrupted; человек: дошло"}` | `human` |
 | `IRREVERSIBLE` | `skip` | `call_end{interrupted, result: "не отправлено по решению человека"}` | `human` |
-| `IRREVERSIBLE` | `retry` | повтор с тем же `message_id`; действует один раз: если после `human_answer(retry)` есть `run_resumed` без `call_end`, ответа как бы нет — снова проверка, затем вопрос (решение 33) | `human`, `retried: true` |
+| `IRREVERSIBLE` | `retry` | повтор с тем же `message_id`; действует один раз: если после `human_answer(retry)` есть `run_resumed{crash}` без `call_end` (`run_resumed{human_answer}` — это сам подъём, исполняющий ответ, О-52), ответа как бы нет — снова проверка, затем вопрос (решение 33) | `human`, `retried: true` |
 
   Повтор закрывается тем же `call_end`, без второго `call_begin`. Модель видит `interrupted` и ответ человека (AC-15).
 - `WaitHuman` (решение 25, AC-5): в терминале сразу вопрос «1 — дошло / 2 — отправить ещё раз / 3 — не отправлять»; `parseChat`: цифра → `human_answer{via: chat}`, цикл идёт дальше без `run_resumed`; иное — вопрос снова, таймаута нет. Enter или не терминал → `onHumanDeferred()` = `NEEDS_HUMAN`; запуск переходит к следующей задаче (решение 28), код 4 — если эта последняя.

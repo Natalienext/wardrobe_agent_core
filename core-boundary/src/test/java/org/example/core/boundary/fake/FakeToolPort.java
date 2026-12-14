@@ -26,6 +26,9 @@ public class FakeToolPort implements ToolPort {
     public int effects;
     public Runnable beforeEffect = () -> {
     };
+    /** После эффекта, до возврата результата: исключение здесь — падение ядра до {@code call_end}. */
+    public Runnable afterEffect = () -> {
+    };
     private final Deque<ToolOutcome> script = new ArrayDeque<>();
     private final Map<Object, ToolOutcome> byKey = new HashMap<>();
 
@@ -53,6 +56,7 @@ public class FakeToolPort implements ToolPort {
             if (key != null) {
                 byKey.put(key, outcome);
             }
+            afterEffect.run();
         }
         return outcome;
     }

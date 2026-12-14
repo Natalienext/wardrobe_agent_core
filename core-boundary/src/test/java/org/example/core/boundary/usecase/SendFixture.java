@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import org.example.core.boundary.ext.AutoConfirmHook;
+import org.example.core.boundary.fake.FakeMemory;
 import org.example.core.boundary.fake.FakeModel;
 import org.example.core.boundary.fake.FakeToolPort;
 import org.example.core.boundary.fake.FakeToolPort.Invocation;
@@ -30,32 +31,52 @@ import org.example.core.domain.tool.ToolSpec;
 import org.example.core.domain.window.SystemPrompt;
 import org.example.core.domain.window.WindowBudget;
 
-/** Ядро на фейках с отправкой без проверки ({@code check: none}): обрыв отправки всегда ведёт к человеку. */
+/**
+ * Ядро на фейках с отправкой; по умолчанию без проверки ({@code check: none}): обрыв отправки всегда ведёт к
+ * человеку.
+ */
 final class SendFixture {
 
     static final Instant NOW = Instant.parse("2026-12-14T10:00:00Z");
     static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
     static final TaskId OLD = new TaskId("t-41");
 
+    private final String check;
     final InMemoryJournal journal = new InMemoryJournal();
     final FakeModel model = new FakeModel();
+    final FakeMemory memory = new FakeMemory();
     final FakeToolPort tools = new FakeToolPort();
+    final RecordingObserver observer = new RecordingObserver();
+
+    SendFixture() {
+        this(ToolSpec.NO_CHECK);
+    }
+
+    SendFixture(String check) {
+        this.check = check;
+    }
 
     /** Новый запуск ядра на том же журнале. */
     StartUseCase start(ScriptedUser user) {
-        RecordingObserver observer = new RecordingObserver();
         Duration timeout = Duration.ofSeconds(20);
         ToolRegistry registry = new ToolRegistry(List.of(new ToolSpec("outfit_send", ToolClass.IRREVERSIBLE,
-                Optional.of("none"), true, "message_id", true)));
+                Optional.of(check), true, "message_id", true),
+                new ToolSpec("outfit_send_check", ToolClass.CHECK, Optional.empty(), false, null, false)));
         ExitPolicy policy = new ExitPolicy(new Limits(20, 100_000, 3, 5));
-        FinishTask finish = new FinishTask(journal, user, observer, CLOCK);
+        TurnOps turnOps = new TurnOps(journal, memory, observer, CLOCK);
+        FinishTask finish = new FinishTask(journal, user, turnOps, observer, CLOCK);
         RecoverCall recover = new RecoverCall(journal, tools, registry, new ClassRecoveryPolicy(), observer, timeout,
                 CLOCK);
         ExecuteCall execute = new ExecuteCall(journal, tools, new AutoConfirmHook(), recover, observer, timeout,
                 CLOCK);
-        StepLoop loop = new StepLoop(journal, model, user, registry, List.of(), policy,
-                new WindowBudget(100_000, 10_000), finish, execute, recover, observer, SystemPrompt.load(), CLOCK);
-        return new StartUseCase(journal, loop, finish, policy, user, "u1", CLOCK);
+        StepLoop loop = new StepLoop(journal, model, memory, user, registry, List.of(), policy,
+                new WindowBudget(100_000, 10_000), finish, execute, recover, turnOps, observer,
+                SystemPrompt.load(), CLOCK);
+        return new StartUseCase(journal, loop, finish, turnOps, policy, user, "u1", CLOCK);
+    }
+
+    FinishTask finish(ScriptedUser user) {
+        return new FinishTask(journal, user, new TurnOps(journal, memory, observer, CLOCK), observer, CLOCK);
     }
 
     AnswerUseCase answers() {

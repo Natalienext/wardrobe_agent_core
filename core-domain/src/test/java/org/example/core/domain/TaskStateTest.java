@@ -8,12 +8,14 @@ import static org.example.core.domain.Fixtures.assertCode;
 import static org.example.core.domain.Fixtures.begin;
 import static org.example.core.domain.Fixtures.call;
 import static org.example.core.domain.Fixtures.end;
+import static org.example.core.domain.Fixtures.opened;
 import static org.example.core.domain.Fixtures.received;
 import static org.example.core.domain.Fixtures.reply;
 import static org.example.core.domain.Fixtures.response;
 import static org.example.core.domain.Fixtures.state;
 import static org.example.core.domain.Fixtures.userReply;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -24,21 +26,108 @@ import org.example.core.domain.exit.ExitReason;
 import org.example.core.domain.exit.Limits;
 import org.example.core.domain.journal.JournalEntry;
 import org.example.core.domain.journal.JournalEntry.CallStatus;
+import org.example.core.domain.journal.JournalEntry.TurnKind;
+import org.example.core.domain.memory.TurnOp;
 import org.junit.jupiter.api.Test;
 
 class TaskStateTest {
 
     private static final ExitPolicy POLICY = new ExitPolicy(new Limits(20, 100_000, 3, 5));
 
+    private static JournalEntry.TurnOpenFailed openFailed(boolean late) {
+        return new JournalEntry.TurnOpenFailed(TASK, NOW, TurnKind.MAIN, late, "CORE-MEM-001", "timeout");
+    }
+
+    private static JournalEntry.TurnClosed closed(TurnKind kind) {
+        return new JournalEntry.TurnClosed(TASK, NOW, kind, JournalEntry.TurnOutcome.CLOSED, null);
+    }
+
+    private static JournalEntry.RunDone done(ExitReason reason, String text) {
+        return new JournalEntry.RunDone(TASK, NOW, reason, text, List.of(), List.of());
+    }
+
+    private static JournalEntry.UserReply freeText(String text) {
+        return new JournalEntry.UserReply(TASK, NOW, "q", text, null);
+    }
+
+    @Test
+    void newTaskOpensMemoryTurnOnce() {
+        assertThat(state(received()).nextAction(POLICY)).isEqualTo(new NextAction.OpenTurn("добавь бежевый тренч"));
+        assertThat(state(received(), openFailed(false)).nextAction(POLICY)).isEqualTo(new NextAction.CallModel());
+    }
+
+    @Test
+    void repliesTurnHoldsOnlyFreeText() {
+        JournalEntry edit = new JournalEntry.ConfirmAnswered(TASK, NOW, "c", "с поясом",
+                new ConfirmationAnswer.Edit("с поясом"), false);
+        JournalEntry yes = new JournalEntry.ConfirmAnswered(TASK, NOW, "c", "1", new ConfirmationAnswer.Yes(), false);
+
+        assertThat(state(received(), userReply("q"), freeText("не ношу юбки"), edit, yes).repliesText())
+                .contains("не ношу юбки\nс поясом");
+        assertThat(state(received(), freeText("а".repeat(15_000)), freeText("б".repeat(10_000))).repliesText())
+                .hasValueSatisfying(text -> assertThat(text).hasSize(20_000).endsWith("б").startsWith("а"));
+    }
+
+    @Test
+    void onlyDigitsGiveNoRepliesTurn() {
+        TaskState state = state(received(), opened(), userReply("q"), done(ExitReason.DONE, "итог"),
+                closed(TurnKind.MAIN));
+
+        assertThat(state.repliesText()).isEmpty();
+        assertThat(state.turnOps()).isEmpty();
+    }
+
+    @Test
+    void turnOpsFollowWhatIsAlreadyJournaled() {
+        JournalEntry replies = new JournalEntry.TurnOpened(TASK, NOW, TurnKind.REPLIES, "j:t-42:replies", "t-002",
+                false, false);
+        JournalEntry done = done(ExitReason.BUDGET, "");
+        JournalEntry text = freeText("не ношу юбки");
+
+        assertThat(state(received(), opened(), text).turnOps()).isEmpty();
+        assertThat(state(received(), openFailed(false), done).turnOps())
+                .containsExactly(new TurnOp.LateOpenMain("добавь бежевый тренч"));
+        assertThat(state(received(), openFailed(false), done, openFailed(true)).turnOps()).isEmpty();
+        assertThat(state(received(), opened(), text, done).turnOps()).containsExactly(
+                new TurnOp.CloseMain("задача не завершена: budget"), new TurnOp.OpenReplies("не ношу юбки"));
+        assertThat(state(received(), opened(), text, done, closed(TurnKind.MAIN), replies).turnOps())
+                .containsExactly(new TurnOp.CloseReplies("задача: budget"));
+        assertThat(state(received(), opened(), text, done, closed(TurnKind.MAIN), replies, closed(TurnKind.REPLIES))
+                .turnOps()).isEmpty();
+        assertThat(state(received(), opened(), done(ExitReason.DONE, "итог")).turnOps())
+                .containsExactly(new TurnOp.CloseMain("итог"));
+    }
+
+    @Test
+    void turnEntriesDoNotChangeWhetherRestartIsLift() {
+        JournalEntry.HumanAnswered answer = new JournalEntry.HumanAnswered(TASK, NOW, 1, HumanAnswer.RETRY,
+                JournalEntry.Via.CLI);
+
+        assertThat(state(received(), opened(), asked("q"), closed(TurnKind.MAIN)).isLift()).isFalse();
+        assertThat(state(received(), opened(), answer, closed(TurnKind.MAIN)).lastIsCliHumanAnswer()).isTrue();
+        assertThat(state(received(), opened()).isLift()).isTrue();
+    }
+
+    @Test
+    void recallQueryIsTaskTextAndHeadOfLastResult() {
+        JournalEntry.CallEnd end = new JournalEntry.CallEnd(TASK, NOW, 1, CallStatus.OK, "р".repeat(499) + "\uD83D\uDC57",
+                null, JournalEntry.DecidedBy.TOOL, false);
+
+        assertThat(state(received()).recallQuery()).isEqualTo("добавь бежевый тренч");
+        assertThat(state(received(), userReply("q")).recallQuery()).isEqualTo("добавь бежевый тренч\nбежевый");
+        assertThat(state(received(), begin(1, "c"), end).recallQuery())
+                .isEqualTo("добавь бежевый тренч\n" + "р".repeat(499));
+    }
+
     @Test
     void newTaskCallsModel() {
-        assertThat(state(received()).nextAction(POLICY)).isEqualTo(new NextAction.CallModel());
+        assertThat(state(received(), opened()).nextAction(POLICY)).isEqualTo(new NextAction.CallModel());
     }
 
     @Test
     void journaledModelReplyIsNotRequestedAgain() {
         ToolCall search = call("call_a1", "wardrobe_search");
-        TaskState state = state(received(), response(1, search));
+        TaskState state = state(received(), opened(), response(1, search));
 
         assertThat(state.nextAction(POLICY)).isEqualTo(new NextAction.HandleCall(search, false));
     }
@@ -47,7 +136,7 @@ class TaskStateTest {
     void secondCallOfReplyIsHandledAfterFirstHasResult() {
         ToolCall first = call("call_a1", "wardrobe_search");
         ToolCall second = call("call_a2", "wardrobe_search");
-        TaskState state = state(received(), response(1, first, second), begin(1, "call_a1"), end(1, CallStatus.OK));
+        TaskState state = state(received(), opened(), response(1, first, second), begin(1, "call_a1"), end(1, CallStatus.OK));
 
         assertThat(state.nextAction(POLICY)).isEqualTo(new NextAction.HandleCall(second, false));
     }
@@ -55,7 +144,7 @@ class TaskStateTest {
     @Test
     void recordedRefusalWithoutSkipIsSkippedWithoutQuestion() {
         ToolCall add = call("call_b2", "wardrobe_add_item");
-        TaskState state = state(received(), response(1, add),
+        TaskState state = state(received(), opened(), response(1, add),
                 new JournalEntry.ConfirmAsked(TASK, NOW, "call_b2", "wardrobe_add_item", "?"),
                 new JournalEntry.ConfirmAnswered(TASK, NOW, "call_b2", "правка", new ConfirmationAnswer.Edit("правка"),
                         false));
@@ -67,7 +156,7 @@ class TaskStateTest {
     @Test
     void openCallIsRecoveredBeforeAnythingElse() {
         JournalEntry.CallBegin open = begin(1, "call_a1");
-        TaskState state = state(received(), response(1, call("call_a1", "wardrobe_search")), open);
+        TaskState state = state(received(), opened(), response(1, call("call_a1", "wardrobe_search")), open);
 
         assertThat(state.nextAction(POLICY)).isEqualTo(new NextAction.Recover(open, Optional.empty()));
     }
@@ -81,12 +170,35 @@ class TaskStateTest {
                 JournalEntry.Via.CHAT);
         JournalEntry.ModelResponse response = response(1, call("call_a1", "outfit_send"));
 
-        assertThat(state(received(), response, open, waiting).nextAction(POLICY))
+        assertThat(state(received(), opened(), response, open, waiting).nextAction(POLICY))
                 .isEqualTo(new NextAction.WaitHuman(waiting));
-        assertThat(state(received(), response, open, waiting, retry).nextAction(POLICY))
+        assertThat(state(received(), opened(), response, open, waiting, retry).nextAction(POLICY))
                 .isEqualTo(new NextAction.Recover(open, Optional.of(HumanAnswer.RETRY)));
-        assertThat(state(received(), response, open, waiting, retry, waiting).nextAction(POLICY))
+        assertThat(state(received(), opened(), response, open, waiting, retry, waiting).nextAction(POLICY))
                 .isEqualTo(new NextAction.WaitHuman(waiting));
+    }
+
+    @Test
+    void humanRetryActsOnceButSentAndSkipAreReused() {
+        JournalEntry.CallBegin open = begin(1, "call_a1");
+        JournalEntry.RunResumed afterAnswer = new JournalEntry.RunResumed(TASK, NOW, 1,
+                JournalEntry.ResumeAfter.HUMAN_ANSWER);
+        JournalEntry.RunResumed afterCrash = new JournalEntry.RunResumed(TASK, NOW, 2,
+                JournalEntry.ResumeAfter.CRASH);
+
+        assertThat(answered(open, HumanAnswer.RETRY, afterAnswer)).contains(HumanAnswer.RETRY);
+        assertThat(answered(open, HumanAnswer.RETRY, afterAnswer, afterCrash)).isEmpty();
+        assertThat(answered(open, HumanAnswer.SENT, afterAnswer, afterCrash)).contains(HumanAnswer.SENT);
+        assertThat(answered(open, HumanAnswer.SKIP, afterAnswer, afterCrash)).contains(HumanAnswer.SKIP);
+    }
+
+    private static Optional<HumanAnswer> answered(JournalEntry.CallBegin open, HumanAnswer answer,
+            JournalEntry... later) {
+        List<JournalEntry> entries = new ArrayList<>(List.of(received(), opened(), response(1, call("call_a1", "outfit_send")),
+                open, new JournalEntry.WaitingHuman(TASK, NOW, 1, "outfit_send", "t-42:1", "unknown", "образ"),
+                new JournalEntry.HumanAnswered(TASK, NOW, 1, answer, JournalEntry.Via.CLI)));
+        entries.addAll(List.of(later));
+        return ((NextAction.Recover) TaskState.from(entries).nextAction(POLICY)).answer();
     }
 
     @Test
@@ -123,7 +235,7 @@ class TaskStateTest {
 
     @Test
     void allCallsAnsweredCallsModel() {
-        TaskState state = state(received(), response(1, call("call_a1", "ask_user")), asked("call_a1"),
+        TaskState state = state(received(), opened(), response(1, call("call_a1", "ask_user")), asked("call_a1"),
                 userReply("call_a1"));
 
         assertThat(state.nextAction(POLICY)).isEqualTo(new NextAction.CallModel());
@@ -131,7 +243,7 @@ class TaskStateTest {
 
     @Test
     void runDoneIsDone() {
-        TaskState state = state(received(), response(1, reply("итог", 10)),
+        TaskState state = state(received(), opened(), response(1, reply("итог", 10)),
                 new JournalEntry.RunDone(TASK, NOW, ExitReason.DONE, "итог", null, null));
 
         assertThat(state.nextAction(POLICY)).isEqualTo(new NextAction.Done());
@@ -139,7 +251,7 @@ class TaskStateTest {
 
     @Test
     void exitReasonFinishesTask() {
-        TaskState state = state(received(), response(1, reply("итог", 10)));
+        TaskState state = state(received(), opened(), response(1, reply("итог", 10)));
 
         assertThat(state.nextAction(POLICY)).isEqualTo(new NextAction.Finish(ExitReason.DONE));
     }

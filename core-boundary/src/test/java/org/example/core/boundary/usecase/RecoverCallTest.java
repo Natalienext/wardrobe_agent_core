@@ -14,6 +14,7 @@ import java.util.Optional;
 
 import org.example.core.boundary.ext.AutoConfirmHook;
 import org.example.core.boundary.ext.CoreEvent;
+import org.example.core.boundary.fake.FakeMemory;
 import org.example.core.boundary.fake.FakeModel;
 import org.example.core.boundary.fake.FakeToolPort;
 import org.example.core.boundary.fake.FakeToolPort.Invocation;
@@ -52,6 +53,7 @@ class RecoverCallTest {
 
     private final InMemoryJournal journal = new InMemoryJournal();
     private final FakeModel model = new FakeModel();
+    private final FakeMemory memory = new FakeMemory();
     private final FakeToolPort tools = new FakeToolPort();
     private final RecordingObserver observer = new RecordingObserver();
 
@@ -68,13 +70,14 @@ class RecoverCallTest {
         ScriptedUser user = new ScriptedUser(false);
         ToolRegistry registry = registry(check);
         Duration timeout = Duration.ofSeconds(20);
+        TurnOps turnOps = new TurnOps(journal, memory, observer, CLOCK);
         RecoverCall recover = new RecoverCall(journal, tools, registry, new ClassRecoveryPolicy(), observer, timeout,
                 CLOCK);
         ExecuteCall execute = new ExecuteCall(journal, tools, new AutoConfirmHook(), recover, observer, timeout,
                 CLOCK);
-        return new StepLoop(journal, model, user, registry, List.of(), new ExitPolicy(limits),
-                new WindowBudget(100_000, 10_000), new FinishTask(journal, user, observer, CLOCK), execute, recover,
-                observer, SystemPrompt.load(), CLOCK).run(TASK);
+        return new StepLoop(journal, model, memory, user, registry, List.of(), new ExitPolicy(limits),
+                new WindowBudget(100_000, 10_000), new FinishTask(journal, user, turnOps, observer, CLOCK), execute, recover,
+                turnOps, observer, SystemPrompt.load(), CLOCK).run(TASK);
     }
 
     private StepLoop.Outcome run() {

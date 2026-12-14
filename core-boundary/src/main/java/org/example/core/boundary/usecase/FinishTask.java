@@ -17,17 +17,19 @@ import org.example.core.domain.exit.ExitActions;
 import org.example.core.domain.exit.ExitReason;
 import org.example.core.domain.journal.JournalEntry;
 
-/** Конец задачи: {@code run_done} с причиной от {@code ExitPolicy}, затем сообщение пользователю. */
+/** Конец задачи: {@code run_done} с причиной от {@code ExitPolicy}, сообщение пользователю, затем ходы памяти. */
 public class FinishTask {
 
     private final JournalPort journal;
     private final UserPort user;
+    private final TurnOps turnOps;
     private final CoreObserver observer;
     private final Clock clock;
 
-    public FinishTask(JournalPort journal, UserPort user, CoreObserver observer, Clock clock) {
+    public FinishTask(JournalPort journal, UserPort user, TurnOps turnOps, CoreObserver observer, Clock clock) {
         this.journal = journal;
         this.user = user;
+        this.turnOps = turnOps;
         this.observer = observer;
         this.clock = clock;
     }
@@ -40,6 +42,7 @@ public class FinishTask {
         journal.append(new JournalEntry.RunDone(taskId, clock.instant(), reason, finalText, done, uncertain));
         user.show(message(state, reason, finalText));
         Observers.notify(observer, new CoreEvent.TaskFinished(taskId, reason));
+        turnOps.run(taskId);
     }
 
     /** Для {@code parked}: вызовы с {@code call_end(ok)}. */
