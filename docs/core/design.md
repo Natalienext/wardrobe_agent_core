@@ -377,14 +377,14 @@ Payload пишет `JournalCodec` (Jackson) из domain-record, без объе�
 
 | Tool | Параметры | Аннотации |
 |---|---|---|
-| `wardrobe_add_item` | `idempotency_key`, `description`, `type`, `colors`, `season` (enum, R-12) | `readOnly=false, idempotent=true, destructive=false` |
+| `wardrobe_add_item` | `idempotency_key`, `description`, `type`, `colors`, `season` — строки, допустимые значения в описании параметра; проверяет API (`WRD-VAL-003…005`, решение 32) | `readOnly=false, idempotent=true, destructive=false` |
 | `outfit_send` | `message_id`, `text` | `readOnly=false, idempotent=false, destructive=true, openWorld=true` |
 | `outfit_send_check` | `message_id` | `readOnly=true, idempotent=true` |
 | `wardrobe_get_item` | `id` | `readOnly=true, idempotent=true` |
 
 Задание 5 просит отдельный инструмент чтения записи: поиск по фильтрам (`wardrobe_search`) и получение вещи по id — разные назначения.
 
-`WardrobeApiClient`: соединение 2 с, чтение `wardrobe.api-read-timeout` = 15 с (меньше 20 с ядра; сейчас таймаутов нет, R-7). С `isError=true`: 4xx → тело API (R-4); 5xx → `WRD-NET-002` (R-6); сеть или таймаут → `WRD-NET-001`.
+`WardrobeApiClient`: соединение 2 с, чтение `wardrobe.api-read-timeout` = 15 с (меньше 20 с ядра; сейчас таймаутов нет, R-7). С `isError=true`: 4xx → тело API (R-4); 5xx с телом `{code: "WRD-…"}` (`WRD-SEND-001/002`) → тело как есть, иной 5xx → `WRD-NET-002` (R-6, О-36); сеть или таймаут → `WRD-NET-001`.
 
 ### Хранение и повторный старт
 
