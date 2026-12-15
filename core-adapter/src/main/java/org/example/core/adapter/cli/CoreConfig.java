@@ -20,12 +20,27 @@ import org.example.core.domain.window.WindowBudget;
  * {@code CORE-CFG-002}. Лимиты задачи и бюджеты окна умолчаний не имеют (Д2).
  */
 public record CoreConfig(Path journal, String userId, String memoryUrl, List<String> mcpCommand, String apiUrl,
-        Path modelScript, Limits limits, WindowBudget budget, Duration recallTimeout, Duration toolTimeout,
+        Model model, Limits limits, WindowBudget budget, Duration recallTimeout, Duration toolTimeout,
         Optional<Path> registryFile, Optional<Path> eventsLog, boolean autoConfirm, Optional<KillSwitch> kill,
         Optional<Mutation> mutation) {
 
     /** Намеренно сломанное восстановление — строки 7a и 7b матрицы (раздел 8 design). */
     public enum Mutation { NEW_KEY_ON_RETRY, BLIND_RETRY_IRREVERSIBLE }
+
+    /** {@code CORE_MODEL}: чей ответ получает цикл. */
+    public sealed interface Model {
+
+        record Scripted(Path script) implements Model {
+        }
+
+        /** Ключ — секрет: в {@code toString} его нет. */
+        record OpenRouter(String name, String apiKey) implements Model {
+            @Override
+            public String toString() {
+                return "OpenRouter[name=" + name + "]";
+            }
+        }
+    }
 
     private static final Pattern WORD = Pattern.compile("\"([^\"]*)\"|\\S+");
 
@@ -35,8 +50,10 @@ public record CoreConfig(Path journal, String userId, String memoryUrl, List<Str
         String memoryUrl = required(env, "CORE_MEMORY_URL");
         List<String> mcpCommand = words(required(env, "CORE_MCP_COMMAND"));
         String apiUrl = required(env, "API_URL");
-        oneOf("CORE_MODEL", required(env, "CORE_MODEL"), List.of("scripted"));
-        Path modelScript = Path.of(required(env, "CORE_MODEL_SCRIPT"));
+        Model model = oneOf("CORE_MODEL", required(env, "CORE_MODEL"), List.of("openrouter", "scripted"))
+                .equals("openrouter")
+                        ? new Model.OpenRouter(required(env, "CORE_MODEL_NAME"), required(env, "OPENROUTER_API_KEY"))
+                        : new Model.Scripted(Path.of(required(env, "CORE_MODEL_SCRIPT")));
         Limits limits = new Limits(integer("CORE_MAX_MODEL_CALLS", required(env, "CORE_MAX_MODEL_CALLS")),
                 positive("CORE_MAX_TOKENS", required(env, "CORE_MAX_TOKENS"), Long.MAX_VALUE),
                 integer("CORE_MAX_ERRORS_IN_ROW", required(env, "CORE_MAX_ERRORS_IN_ROW")),
@@ -44,7 +61,7 @@ public record CoreConfig(Path journal, String userId, String memoryUrl, List<Str
         WindowBudget budget = new WindowBudget(
                 integer("CORE_HISTORY_BUDGET_TOKENS", required(env, "CORE_HISTORY_BUDGET_TOKENS")),
                 integer("CORE_MEMORY_BUDGET_TOKENS", required(env, "CORE_MEMORY_BUDGET_TOKENS")));
-        return new CoreConfig(journal, userId, memoryUrl, mcpCommand, apiUrl, modelScript, limits, budget,
+        return new CoreConfig(journal, userId, memoryUrl, mcpCommand, apiUrl, model, limits, budget,
                 millis(env, "CORE_RECALL_TIMEOUT_MS", "1000"), millis(env, "CORE_TOOL_TIMEOUT_MS", "20000"),
                 optional(env, "CORE_REGISTRY_FILE").map(Path::of), optional(env, "CORE_EVENTS_LOG").map(Path::of),
                 optional(env, "CORE_AUTO_CONFIRM").filter("1"::equals).isPresent(),

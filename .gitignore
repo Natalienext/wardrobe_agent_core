@@ -39,3 +39,6 @@ build/
 .DS_Store
 
 .idea/
+
+### Живой запуск (scripts/live.sh): журнал, базы и логи ###
+/data/

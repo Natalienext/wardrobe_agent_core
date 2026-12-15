@@ -85,7 +85,23 @@ class CoreConfigTest {
 
     @Test
     void unknownModelIsRejected() {
-        assertError(with("CORE_MODEL", "gpt"), "CORE-CFG-001", "CORE_MODEL must be one of: scripted");
+        assertError(with("CORE_MODEL", "gpt"), "CORE-CFG-001", "CORE_MODEL must be one of: openrouter, scripted");
+    }
+
+    @Test
+    void openRouterNeedsNameAndKeyAndHidesKey() {
+        Map<String, String> env = with("CORE_MODEL", "openrouter");
+        env.remove("CORE_MODEL_SCRIPT");
+        assertError(env, "CORE-CFG-001", "CORE_MODEL_NAME is required");
+        env.put("CORE_MODEL_NAME", "deepseek/deepseek-v4.1-flash");
+        assertError(env, "CORE-CFG-001", "OPENROUTER_API_KEY is required");
+        env.put("OPENROUTER_API_KEY", "test-key");
+
+        CoreConfig config = CoreConfig.from(env);
+
+        assertThat(config.model())
+                .isEqualTo(new CoreConfig.Model.OpenRouter("deepseek/deepseek-v4.1-flash", "test-key"));
+        assertThat(config.toString()).contains("deepseek/deepseek-v4.1-flash").doesNotContain("test-key");
     }
 
     @Test

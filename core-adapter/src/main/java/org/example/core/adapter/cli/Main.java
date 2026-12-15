@@ -17,6 +17,7 @@ import org.example.core.adapter.fault.NewKeyRecoveryPolicy;
 import org.example.core.adapter.journal.JournalLock;
 import org.example.core.adapter.journal.SqliteJournal;
 import org.example.core.adapter.memory.HttpMemoryAdapter;
+import org.example.core.adapter.model.OpenAiModelAdapter;
 import org.example.core.adapter.model.ScriptedModelAdapter;
 import org.example.core.adapter.observer.EventLogObserver;
 import org.example.core.adapter.terminal.TerminalUserAdapter;
@@ -119,7 +120,11 @@ public final class Main {
 
     private int start(Function<StartUseCase, StartUseCase.Result> command) {
         CoreConfig config = CoreConfig.from(env);
-        ModelPort model = ScriptedModelAdapter.load(config.modelScript());
+        ModelPort model = switch (config.model()) {
+            case CoreConfig.Model.Scripted scripted -> ScriptedModelAdapter.load(scripted.script());
+            case CoreConfig.Model.OpenRouter openRouter -> new OpenAiModelAdapter(OpenAiModelAdapter.OPENROUTER,
+                    openRouter.apiKey(), openRouter.name());
+        };
         RegistryLoader loader = new RegistryLoader();
         ToolRegistry registry = config.registryFile().map(loader::load)
                 .orElseGet(() -> loader.loadResource(RegistryLoader.DEFAULT));

@@ -1,0 +1,74 @@
+{
+    "id": "gen-1797282449-LpzUe9CgzdLI8jNEqfqL",
+    "object": "chat.completion",
+    "created": 1797282449,
+    "model": "deepseek/deepseek-v4.1-flash",
+    "provider": "Wafer",
+    "system_fingerprint": null,
+    "service_tier": null,
+    "choices": [
+        {
+            "index": 0,
+            "logprobs": null,
+            "finish_reason": "tool_calls",
+            "native_finish_reason": "tool_calls",
+            "message": {
+                "role": "assistant",
+                "content": "Ищу параллельно все бежевые вещи на осень и все вещи на зиму.\n\n",
+                "refusal": null,
+                "reasoning": "The user wants me to search in parallel: all beige items for autumn, and all items for winter. First say in one phrase what I'm doing.\n\nI should make parallel calls: wardrobe_search with color BEIGE, season AUTUMN; and wardrobe_search with season WINTER.\n\nLet me do that.",
+                "tool_calls": [
+                    {
+                        "type": "function",
+                        "index": 0,
+                        "id": "call_20050ae998d448d993e20ef400cff706",
+                        "function": {
+                            "name": "wardrobe_search",
+                            "arguments": "{\"color\": \"BEIGE\", \"season\": \"AUTUMN\"}"
+                        }
+                    },
+                    {
+                        "type": "function",
+                        "index": 1,
+                        "id": "call_6b9243c8b80b442b970e6c9f69642f5e",
+                        "function": {
+                            "name": "wardrobe_search",
+                            "arguments": "{\"season\": \"WINTER\"}"
+                        }
+                    }
+                ],
+                "reasoning_details": [
+                    {
+                        "type": "reasoning.text",
+                        "text": "The user wants me to search in parallel: all beige items for autumn, and all items for winter. First say in one phrase what I'm doing.\n\nI should make parallel calls: wardrobe_search with color BEIGE, season AUTUMN; and wardrobe_search with season WINTER.\n\nLet me do that.",
+                        "format": "unknown",
+                        "index": 0
+                    }
+                ]
+            }
+        }
+    ],
+    "usage": {
+        "prompt_tokens": 416,
+        "completion_tokens": 173,
+        "total_tokens": 589,
+        "cost": 0.00010384,
+        "is_byok": false,
+        "prompt_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
+            "audio_tokens": 0,
+            "video_tokens": 0
+        },
+        "cost_details": {
+            "upstream_inference_cost": 0.00010384,
+            "upstream_inference_prompt_cost": 2.08e-05,
+            "upstream_inference_completions_cost": 8.304e-05
+        },
+        "completion_tokens_details": {
+            "reasoning_tokens": 64,
+            "image_tokens": 0,
+            "audio_tokens": 0
+        }
+    }
+}
