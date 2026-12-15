@@ -123,6 +123,18 @@ class McpToolAdapterIT {
     }
 
     @Test
+    void searchFilterOutsideEnumIsCaughtBeforeServer() {
+        ToolSchema search = listed().get("wardrobe_search");
+        Map<String, Object> outside = Map.of("excludeSeason", List.of("UNIVERSAL"));
+
+        assertThat(ArgumentsCheck.mismatch(search, outside)).hasValueSatisfying(
+                detail -> assertThat(detail).startsWith("excludeSeason[0] must be one of: ").contains("SUMMER"));
+        assertThat(ArgumentsCheck.mismatch(search, Map.of("excludeSeason", List.of("SUMMER")))).isEmpty();
+        // Сам сервер ответил бы текстом без кода (О-57)
+        assertThat(tools.call("wardrobe_search", outside, TIMEOUT)).isInstanceOf(ToolOutcome.Unknown.class);
+    }
+
+    @Test
     void timeoutIsUnknownAndNextCallWorks() {
         long started = System.nanoTime();
 

@@ -63,6 +63,23 @@ class ArgumentsCheckTest {
     }
 
     @Test
+    void valueOutsideEnumIsNamedWithAllowedValues() {
+        Map<String, Object> season = Map.of("type", "string", "enum", List.of("SUMMER", "WINTER"));
+        ToolSchema search = new ToolSchema("wardrobe_search", "", Map.of("properties", Map.of("season", season,
+                "excludeSeason", Map.of("type", "array", "items", season))));
+
+        assertThat(ArgumentsCheck.mismatch(search, Map.of("season", "SPRING")))
+                .contains("season must be one of: SUMMER, WINTER");
+        assertThat(ArgumentsCheck.mismatch(search, Map.of("excludeSeason", List.of("SUMMER", "UNIVERSAL"))))
+                .contains("excludeSeason[1] must be one of: SUMMER, WINTER");
+        assertThat(ArgumentsCheck.mismatch(search, Map.of("season", "SUMMER", "excludeSeason", List.of("WINTER"))))
+                .isEmpty();
+        Map<String, Object> absent = new HashMap<>();
+        absent.put("season", null);
+        assertThat(ArgumentsCheck.mismatch(search, absent)).isEmpty();
+    }
+
+    @Test
     void schemaWithoutTypesAllowsAnything() {
         assertThat(ArgumentsCheck.mismatch(new ToolSchema("t", "", Map.of()), Map.of("x", 1))).isEmpty();
         assertThat(ArgumentsCheck.mismatch(ITEM, Map.of("description", "а", "colors", List.of(), "extra", 1)))

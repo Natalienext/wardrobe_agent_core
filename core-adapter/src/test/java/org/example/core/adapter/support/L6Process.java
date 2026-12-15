@@ -17,6 +17,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
+import tools.jackson.databind.json.JsonMapper;
+
 /**
  * Настоящий Л6 в тестах (раздел 12 design): собранные jar из {@code ${L6_HOME:-../mcp_hermes}} (путь — от корня
  * ядра), {@code wardrobe-api} на свободном порту с временной базой и заглушкой отправки. Нет jar — тест падает.
@@ -70,6 +72,11 @@ public final class L6Process implements AutoCloseable {
         return get("/api/stats").body();
     }
 
+    /** Один счётчик {@code /api/stats}. */
+    public long stat(String name) throws IOException, InterruptedException {
+        return JsonMapper.builder().build().readTree(stats()).required(name).longValue();
+    }
+
     @Override
     public void close() {
         api.destroyForcibly();
@@ -102,7 +109,7 @@ public final class L6Process implements AutoCloseable {
     }
 
     /** Тесты идут из папки модуля (Maven) или из корня (IDE): корень ядра — папка, где лежит {@code core-adapter}. */
-    private static Path home() {
+    static Path root() {
         Path root = Path.of("").toAbsolutePath();
         while (root != null && !Files.isDirectory(root.resolve("core-adapter"))) {
             root = root.getParent();
@@ -110,8 +117,12 @@ public final class L6Process implements AutoCloseable {
         if (root == null) {
             throw new AssertionError("корень ядра не найден от " + Path.of("").toAbsolutePath());
         }
+        return root;
+    }
+
+    private static Path home() {
         String home = System.getenv("L6_HOME");
-        return root.resolve(home == null || home.isBlank() ? "../mcp_hermes" : home).normalize();
+        return root().resolve(home == null || home.isBlank() ? "../mcp_hermes" : home).normalize();
     }
 
     private static int freePort() throws IOException {

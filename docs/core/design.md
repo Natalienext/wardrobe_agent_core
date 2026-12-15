@@ -506,6 +506,7 @@ Payload пишет `JournalCodec` (Jackson) из domain-record, без объе�
 | `CORE-CLI-005` | id задачи не по шаблону | `task id must match [A-Za-z0-9._-]{1,64}` |
 | `CORE-CLI-006` | текст задачи пуст или > 20 000 | `task text must be 1..20000 chars` |
 | `CORE-CLI-007` | журнал занят другой копией | `another core instance holds <path>.lock` |
+| `CORE-CLI-008` | ввод закончился (EOF), а ядро ждёт ответа; вопрос остаётся в журнале, следующий запуск задаёт его снова, подъёмом не считается (О-73) | `input closed, question is not answered` |
 | `CORE-CFG-001` | нет обязательной настройки | `<NAME> is required` |
 | `CORE-CFG-002` | лимит ≤ 0 или не число | `<NAME> must be a positive integer` |
 | `CORE-REG-001` | запись реестра нарушает правила `ToolSpec` | `registry: <tool> <field> <rule>` |

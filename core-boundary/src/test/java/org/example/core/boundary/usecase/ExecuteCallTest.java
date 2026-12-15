@@ -138,6 +138,26 @@ class ExecuteCallTest {
     }
 
     @Test
+    void valueOutsideSchemaEnumIsSkippedWithAllowedValues() {
+        received();
+        tools.listed.add(new ToolSchema("wardrobe_search", "", Map.of("type", "object", "properties", Map.of(
+                "excludeSeason", Map.of("type", "array", "items",
+                        Map.of("type", "string", "enum", List.of("SUMMER", "WINTER")))))));
+        model.thenCalls(call("c1", "wardrobe_search", Map.of("excludeSeason", List.of("UNIVERSAL"))))
+                .thenText("Вот образ");
+
+        loop(new ScriptedUser()).run(TASK);
+
+        assertThat(journal.of(JournalEntry.CallSkipped.class)).singleElement().satisfies(skipped -> {
+            assertThat(skipped.reason()).isEqualTo(SkipReason.INVALID_ARGS);
+            assertThat(skipped.text()).isEqualTo("{\"error_code\":\"CORE-TOOL-002\",\"error\":\"invalid arguments "
+                    + "for wardrobe_search: excludeSeason[0] must be one of: SUMMER, WINTER\"}");
+        });
+        assertThat(journal.of(JournalEntry.CallBegin.class)).isEmpty();
+        assertThat(tools.invocations).isEmpty();
+    }
+
+    @Test
     void callEndIsJournaledAfterResult() {
         received();
         model.thenCalls(call("c1", "wardrobe_search", Map.of("season", "SUMMER"))).thenText("Вот образ");

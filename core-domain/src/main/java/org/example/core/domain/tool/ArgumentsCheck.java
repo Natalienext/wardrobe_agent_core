@@ -4,12 +4,14 @@ import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 
 /**
  * Аргументы вызова против схемы инструмента ({@code inputSchema} из {@code tools/list}) до {@code call_begin}
- * (решение 34): обязательные поля и типы. Значения (списки, длины) проверяет API (решение 32). {@code null} — то же,
- * что поля нет: так его принимает и MCP-сервер.
+ * (решения 34, 35): обязательные поля, типы и {@code enum}, в том числе у элементов массива. Остальные значения
+ * (длины, списки вне схемы) проверяет API (решение 32). {@code null} — то же, что поля нет: так его принимает и
+ * MCP-сервер.
  */
 public final class ArgumentsCheck {
 
@@ -28,7 +30,7 @@ public final class ArgumentsCheck {
         if (schema.parameters().get("properties") instanceof Map<?, ?> properties) {
             for (Map.Entry<String, Object> argument : arguments.entrySet()) {
                 if (argument.getValue() != null && properties.get(argument.getKey()) instanceof Map<?, ?> property) {
-                    Optional<String> wrong = wrongType(argument.getKey(), property, argument.getValue());
+                    Optional<String> wrong = wrongValue(argument.getKey(), property, argument.getValue());
                     if (wrong.isPresent()) {
                         return wrong;
                     }
@@ -38,7 +40,7 @@ public final class ArgumentsCheck {
         return Optional.empty();
     }
 
-    private static Optional<String> wrongType(String path, Map<?, ?> schema, Object value) {
+    private static Optional<String> wrongValue(String path, Map<?, ?> schema, Object value) {
         List<?> types = switch (schema.get("type")) {
             case String type -> List.of(type);
             case List<?> union -> union;
@@ -47,9 +49,14 @@ public final class ArgumentsCheck {
         if (!types.isEmpty() && types.stream().noneMatch(type -> matches(String.valueOf(type), value))) {
             return Optional.of(path + " must be " + String.join(" or ", types.stream().map(String::valueOf).toList()));
         }
+        if (schema.get("enum") instanceof List<?> allowed
+                && allowed.stream().noneMatch(item -> Objects.equals(item, value))) {
+            return Optional.of(path + " must be one of: "
+                    + String.join(", ", allowed.stream().map(String::valueOf).toList()));
+        }
         if (value instanceof List<?> items && schema.get("items") instanceof Map<?, ?> itemSchema) {
             for (int i = 0; i < items.size(); i++) {
-                Optional<String> wrong = wrongType(path + "[" + i + "]", itemSchema, items.get(i));
+                Optional<String> wrong = wrongValue(path + "[" + i + "]", itemSchema, items.get(i));
                 if (wrong.isPresent()) {
                     return wrong;
                 }
